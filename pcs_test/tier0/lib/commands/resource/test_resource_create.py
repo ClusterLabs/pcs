@@ -11,16 +11,6 @@ from pcs_test.tools.command_env import get_env_tools
 from pcs_test.tools.metadata_dto import FIXTURE_KNOWN_META_NAMES_PRIMITIVE_META
 
 
-class AreMetaDisabled(TestCase):
-    def test_detect_is_disabled(self):
-        self.assertTrue(resource._are_meta_disabled({"target-role": "Stopped"}))
-        self.assertTrue(resource._are_meta_disabled({"target-role": "stopped"}))
-
-    def test_detect_is_not_disabled(self):
-        self.assertFalse(resource._are_meta_disabled({}))
-        self.assertFalse(resource._are_meta_disabled({"target-role": "any"}))
-
-
 def create(  # noqa: PLR0913
     env,
     *,

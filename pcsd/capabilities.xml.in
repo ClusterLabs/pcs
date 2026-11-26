@@ -2043,12 +2043,14 @@
         pcs commands: resource bundle reset
       </description>
     </capability>
-    <capability id="pcmk.resource.bundle.wait" in-pcs="1" in-pcsd="0">
+    <capability id="pcmk.resource.bundle.wait" in-pcs="0" in-pcsd="0">
       <description>
+        Replaced by pcs.wait-for-the-cluster-to-settle and status.pcmk.wait.
+
         Wait for the changes to take effect when creating or updating a bundle
         resource.
 
-        pcs commands: resource bundle ( create | update ) --wait
+        pcs commands: resource bundle ( create | reset | update ) --wait
       </description>
     </capability>
 
@@ -2894,6 +2896,9 @@
           pcs node unmaintenance
           pcs node unstandby
           pcs resource ban
+          pcs resource bundle create
+          pcs resource bundle reset
+          pcs resource bundle update
           pcs resource clear
           pcs resource create
           pcs resource disable

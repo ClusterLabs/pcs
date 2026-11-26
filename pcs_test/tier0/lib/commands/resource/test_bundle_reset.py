@@ -14,7 +14,6 @@ from pcs_test.tier0.lib.commands.resource.bundle_common import (
     PortMapMixin,
     SetUpMixin,
     StorageMapMixin,
-    WaitMixin,
 )
 from pcs_test.tools import fixture
 
@@ -448,10 +447,6 @@ class ResetWithMetaMap(BaseMixin, MetaMixin, TestCase):
 
 
 class ResetWithAllOptions(BaseMixin, AllOptionsMixin, TestCase):
-    container_type = "docker"
-
-
-class ResetWithWait(BaseMixin, WaitMixin, TestCase):
     container_type = "docker"
 
 
