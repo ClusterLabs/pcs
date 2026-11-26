@@ -1,21 +1,7 @@
 from unittest import TestCase
 
-from pcs.common import reports
-from pcs.lib.errors import LibraryError
-
+from pcs_test.tier0.cli.wait_mixin import WaitMixin
 from pcs_test.tools import cli_test_framework as ctf
-
-WAIT_CALL_CMD = "cluster.wait_for_pcmk_idle"
-SUPPORTED_FLAGS = ["-f", "--wait", "--all"]
-ERRORS_HAVE_OCCURRED = (
-    "Error: Errors have occurred, therefore pcs is unable to continue\n"
-)
-ERROR_TIMEOUT = """\
-Error: waiting timeout
-
-timeout
-"""
-
 
 # Command axis - which pcs command word is tested and which library family and
 # "enable" value it maps to.
@@ -76,7 +62,7 @@ class AllTargetMixin:
         return (self.enable,)
 
 
-class TargetTestsMixin:
+class TargetTestsMixin(WaitMixin):
     """
     Tests parametrized by a command word (command axis) and a single target
     library command (target axis).
@@ -89,6 +75,9 @@ class TargetTestsMixin:
       * enable - the boolean the command passes to the library
     """
 
+    # unlike resource commands, --wait has not been deprecated in node commands
+    wait_deprecated = False
+
     @property
     def cli_cmd(self):
         return self.cmd + self.target_argv
@@ -97,90 +86,15 @@ class TargetTestsMixin:
     def lib_cmd(self):
         return f"{self.lib_prefix}_{self.lib_suffix}"
 
-    def _lib_call(self, **kwargs):
-        return ctf.LibCallSpec(self.lib_cmd, self.lib_args, **kwargs)
+    @property
+    def lib_call(self):
+        return ctf.LibCallSpec(self.lib_cmd, self.lib_args)
 
     def test_success(self):
         ctf.run(
             self.cli_cmd,
-            self._lib_call(),
-            supported_flags=SUPPORTED_FLAGS,
-        )
-
-    def test_success_with_wait(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            [
-                self._lib_call(),
-                ctf.LibCallSpec(WAIT_CALL_CMD, (0,)),
-            ],
-        )
-
-    def test_success_with_wait_timeout(self):
-        ctf.run(
-            self.cli_cmd + " --wait=10",
-            [
-                self._lib_call(),
-                ctf.LibCallSpec(WAIT_CALL_CMD, (10,)),
-            ],
-        )
-
-    def test_error_does_not_continue_with_wait(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            self._lib_call(raises=LibraryError()),
-            exit_code=1,
-            stderr=ERRORS_HAVE_OCCURRED,
-        )
-
-    def test_waiting_timeout_in_reports(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            [
-                self._lib_call(),
-                ctf.LibCallSpec(
-                    WAIT_CALL_CMD,
-                    (0,),
-                    raises=LibraryError(),
-                    reports=[
-                        reports.ReportItem.error(
-                            reports.messages.WaitForIdleTimedOut("timeout")
-                        )
-                    ],
-                ),
-            ],
-            exit_code=2,
-            stderr=ERROR_TIMEOUT + ERRORS_HAVE_OCCURRED,
-        )
-
-    def test_waiting_timeout_in_exception(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            [
-                self._lib_call(),
-                ctf.LibCallSpec(
-                    WAIT_CALL_CMD,
-                    (0,),
-                    raises=LibraryError(
-                        reports.ReportItem.error(
-                            reports.messages.WaitForIdleTimedOut("timeout")
-                        )
-                    ),
-                ),
-            ],
-            exit_code=2,
-            stderr=ERROR_TIMEOUT,
-        )
-
-    def test_waiting_error(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            [
-                self._lib_call(),
-                ctf.LibCallSpec(WAIT_CALL_CMD, (0,), raises=LibraryError()),
-            ],
-            exit_code=1,
-            stderr=ERRORS_HAVE_OCCURRED,
+            self.lib_call,
+            supported_flags=["-f", "--wait", "--all"],
         )
 
 
@@ -197,20 +111,6 @@ class CommandTestsMixin:
             self.cmd + " node1 --all",
             exit_code=1,
             stderr="Error: Cannot specify both --all and a list of nodes.\n",
-        )
-
-    def test_f_and_wait_mutually_exclusive(self):
-        ctf.run(
-            self.cmd + " --wait -f foo",
-            exit_code=1,
-            stderr="Error: Only one of '--wait', '-f' can be used\n",
-        )
-
-    def test_invalid_wait_value(self):
-        ctf.run(
-            self.cmd + " --wait=abc",
-            exit_code=1,
-            stderr="Error: 'abc' is not a valid interval value\n",
         )
 
     def test_unsupported_option(self):

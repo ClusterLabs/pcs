@@ -2,7 +2,7 @@ from unittest import TestCase
 
 from pcs.common import reports
 
-from pcs_test.tier0.cli.resource.test_enable_disable import WaitMixin
+from pcs_test.tier0.cli.wait_mixin import WaitMixin
 from pcs_test.tools import cli_test_framework as ctf
 
 
@@ -16,16 +16,16 @@ def _call_is_any_resource_except_stonith(resource_ids, output=False):
 
 class StonithEnableWait(WaitMixin, TestCase):
     cli_cmd = "stonith enable S1 S2"
-    type_check_call = _call_is_any_resource_except_stonith(["S1", "S2"])
+    lib_calls_before = [_call_is_any_resource_except_stonith(["S1", "S2"])]
     lib_call = ctf.LibCallSpec("resource.enable", (["S1", "S2"],))
-    type_check_before_wait_parsing = False
 
 
 class StonithDisableWait(WaitMixin, TestCase):
     cli_cmd = "stonith disable S1 S2"
-    type_check_call = _call_is_any_resource_except_stonith(["S1", "S2"])
+    lib_calls_before = lib_calls_before_wait_validation = [
+        _call_is_any_resource_except_stonith(["S1", "S2"])
+    ]
     lib_call = ctf.LibCallSpec("resource.disable", (["S1", "S2"], set()))
-    type_check_before_wait_parsing = True
 
 
 class StonithEnable(TestCase):
@@ -64,13 +64,6 @@ class StonithEnable(TestCase):
                 "Error: This command does not accept resources. "
                 "Please use 'pcs resource enable' instead.\n"
             ),
-        )
-
-    def test_f_and_wait_mutually_exclusive(self):
-        ctf.run(
-            "stonith enable S1 --wait -f foo",
-            exit_code=1,
-            stderr="Error: Only one of '--wait', '-f' can be used\n",
         )
 
 
@@ -120,12 +113,4 @@ class StonithDisable(TestCase):
                 "Error: This command does not accept resources. "
                 "Please use 'pcs resource disable' instead.\n"
             ),
-        )
-
-    def test_f_and_wait_mutually_exclusive(self):
-        ctf.run(
-            "stonith disable S1 --wait -f foo",
-            _call_is_any_resource_except_stonith(["S1"]),
-            exit_code=1,
-            stderr="Error: Only one of '--wait', '-f' can be used\n",
         )

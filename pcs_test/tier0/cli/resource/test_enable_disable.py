@@ -4,23 +4,14 @@ from unittest import TestCase
 from pcs.common import reports
 from pcs.lib.errors import LibraryError
 
+from pcs_test.tier0.cli.wait_mixin import (
+    DEPRECATED_WAIT,
+    ERROR_TIMEOUT,
+    WAIT_CALL_CMD,
+    WaitMixin,
+)
 from pcs_test.tools import cli_test_framework as ctf
 
-WAIT_CALL_CMD = "cluster.wait_for_pcmk_idle"
-ERRORS_HAVE_OCCURRED = (
-    "Error: Errors have occurred, therefore pcs is unable to continue\n"
-)
-DEPRECATED_WAIT = (
-    "Deprecation Warning: Using '--wait' is deprecated. Instead, use the "
-    "'pcs status wait' command to wait for the cluster to settle into stable "
-    "state. Use the 'pcs status query resource' commands to verify that the "
-    "resource is in the expected state after the wait.\n"
-)
-ERROR_TIMEOUT = """\
-Error: waiting timeout
-
-timeout
-"""
 SAFE_DISABLE_FORCE_WARNING = (
     "Warning: option '--force' is specified therefore checks for disabling "
     "resource safely will be skipped\n"
@@ -40,164 +31,63 @@ def _fixture_simulate_output(resources=("Rx", "Ry")):
     )
 
 
-class WaitMixin:
-    """
-    Expects:
-      * cli_cmd - full pcs command without --wait
-      * type_check_call - expected lib call checking types of the resources
-      * lib_call - expected lib call doing the actual change
-      * type_check_before_wait_parsing - True if the command checks resource
-        types before it parses the --wait value
-      * cmd_stderr - output the command prints before processing --wait
-    """
-
-    cmd_stderr = ""
-
-    def _lib_calls(self, raises=None):
-        return [self.type_check_call, replace(self.lib_call, raises=raises)]
-
-    def test_success_no_wait(self):
-        ctf.run(self.cli_cmd, self._lib_calls(), stderr=self.cmd_stderr)
-
-    def test_success_with_wait(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            self._lib_calls() + [ctf.LibCallSpec(WAIT_CALL_CMD, (0,))],
-            stderr=self.cmd_stderr + DEPRECATED_WAIT,
-        )
-
-    def test_success_with_wait_timeout(self):
-        ctf.run(
-            self.cli_cmd + " --wait=10",
-            self._lib_calls() + [ctf.LibCallSpec(WAIT_CALL_CMD, (10,))],
-            stderr=self.cmd_stderr + DEPRECATED_WAIT,
-        )
-
-    def test_error_does_not_continue_with_wait(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            self._lib_calls(raises=LibraryError()),
-            exit_code=1,
-            stderr=self.cmd_stderr + DEPRECATED_WAIT + ERRORS_HAVE_OCCURRED,
-        )
-
-    def test_waiting_timeout_in_reports(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            self._lib_calls()
-            + [
-                ctf.LibCallSpec(
-                    WAIT_CALL_CMD,
-                    (0,),
-                    raises=LibraryError(),
-                    reports=[
-                        reports.ReportItem.error(
-                            reports.messages.WaitForIdleTimedOut("timeout")
-                        )
-                    ],
-                ),
-            ],
-            exit_code=2,
-            stderr=(
-                self.cmd_stderr
-                + DEPRECATED_WAIT
-                + ERROR_TIMEOUT
-                + ERRORS_HAVE_OCCURRED
-            ),
-        )
-
-    def test_waiting_timeout_in_exception(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            self._lib_calls()
-            + [
-                ctf.LibCallSpec(
-                    WAIT_CALL_CMD,
-                    (0,),
-                    raises=LibraryError(
-                        reports.ReportItem.error(
-                            reports.messages.WaitForIdleTimedOut("timeout")
-                        )
-                    ),
-                ),
-            ],
-            exit_code=2,
-            stderr=self.cmd_stderr + DEPRECATED_WAIT + ERROR_TIMEOUT,
-        )
-
-    def test_waiting_error(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            self._lib_calls()
-            + [ctf.LibCallSpec(WAIT_CALL_CMD, (0,), raises=LibraryError())],
-            exit_code=1,
-            stderr=self.cmd_stderr + DEPRECATED_WAIT + ERRORS_HAVE_OCCURRED,
-        )
-
-    def test_invalid_wait_value(self):
-        ctf.run(
-            self.cli_cmd + " --wait=abc",
-            (
-                [self.type_check_call]
-                if self.type_check_before_wait_parsing
-                else []
-            ),
-            exit_code=1,
-            stderr=(
-                self.cmd_stderr + "Error: 'abc' is not a valid interval value\n"
-            ),
-        )
-
-
 class ResourceEnableWait(WaitMixin, TestCase):
     cli_cmd = "resource enable R1 R2"
-    type_check_call = _call_is_any_stonith(["R1", "R2"])
+    lib_calls_before = [_call_is_any_stonith(["R1", "R2"])]
     lib_call = ctf.LibCallSpec("resource.enable", (["R1", "R2"],))
-    type_check_before_wait_parsing = False
 
 
 class ResourceDisableWait(WaitMixin, TestCase):
     cli_cmd = "resource disable R1 R2"
-    type_check_call = _call_is_any_stonith(["R1", "R2"])
+    lib_calls_before = lib_calls_before_wait_validation = [
+        _call_is_any_stonith(["R1", "R2"])
+    ]
     lib_call = ctf.LibCallSpec("resource.disable", (["R1", "R2"], set()))
-    type_check_before_wait_parsing = True
 
 
 class ResourceDisableSafeWait(WaitMixin, TestCase):
     cli_cmd = "resource disable R1 R2 --safe"
-    type_check_call = _call_is_any_stonith(["R1", "R2"])
+    lib_calls_before = lib_calls_before_wait_validation = [
+        _call_is_any_stonith(["R1", "R2"])
+    ]
     lib_call = ctf.LibCallSpec("resource.disable_safe", (["R1", "R2"], True))
-    type_check_before_wait_parsing = True
 
 
 class ResourceDisableNoStrictWait(WaitMixin, TestCase):
     cli_cmd = "resource disable R1 R2 --no-strict"
-    type_check_call = _call_is_any_stonith(["R1", "R2"])
+    lib_calls_before = lib_calls_before_wait_validation = [
+        _call_is_any_stonith(["R1", "R2"])
+    ]
     lib_call = ctf.LibCallSpec("resource.disable_safe", (["R1", "R2"], False))
-    type_check_before_wait_parsing = True
 
 
 class ResourceSafeDisableWait(WaitMixin, TestCase):
     cli_cmd = "resource safe-disable R1 R2"
-    type_check_call = _call_is_any_stonith(["R1", "R2"])
+    lib_calls_before = lib_calls_before_wait_validation = [
+        _call_is_any_stonith(["R1", "R2"])
+    ]
     lib_call = ctf.LibCallSpec("resource.disable_safe", (["R1", "R2"], True))
-    type_check_before_wait_parsing = True
+    f_supported = False
 
 
 class ResourceSafeDisableNoStrictWait(WaitMixin, TestCase):
     cli_cmd = "resource safe-disable R1 R2 --no-strict"
-    type_check_call = _call_is_any_stonith(["R1", "R2"])
+    lib_calls_before = lib_calls_before_wait_validation = [
+        _call_is_any_stonith(["R1", "R2"])
+    ]
     lib_call = ctf.LibCallSpec("resource.disable_safe", (["R1", "R2"], False))
-    type_check_before_wait_parsing = True
+    f_supported = False
 
 
 class ResourceSafeDisableForceWait(WaitMixin, TestCase):
     cli_cmd = "resource safe-disable R1 R2 --force"
-    type_check_call = _call_is_any_stonith(["R1", "R2"])
+    lib_calls_before = lib_calls_before_wait_validation = [
+        _call_is_any_stonith(["R1", "R2"])
+    ]
     # --force skips safety checks, it is not passed to the library command
     lib_call = ctf.LibCallSpec("resource.disable", (["R1", "R2"], set()))
-    type_check_before_wait_parsing = True
     cmd_stderr = SAFE_DISABLE_FORCE_WARNING
+    f_supported = False
 
 
 class SafeBriefMixin:
@@ -314,13 +204,6 @@ class ResourceEnable(TestCase):
                 "Error: This command does not accept stonith resources. "
                 "Please use 'pcs stonith enable' instead.\n"
             ),
-        )
-
-    def test_f_and_wait_mutually_exclusive(self):
-        ctf.run(
-            "resource enable R1 --wait -f foo",
-            exit_code=1,
-            stderr="Error: Only one of '--wait', '-f' can be used\n",
         )
 
 
@@ -561,14 +444,6 @@ class ResourceDisable(TestCase):
             _call_is_any_stonith(["R1"]),
             exit_code=1,
             stderr="Error: '--simulate' cannot be used with '--safe'\n",
-        )
-
-    def test_f_and_wait_mutually_exclusive(self):
-        ctf.run(
-            "resource disable R1 --wait -f foo",
-            _call_is_any_stonith(["R1"]),
-            exit_code=1,
-            stderr="Error: Only one of '--wait', '-f' can be used\n",
         )
 
 

@@ -4,23 +4,8 @@ from pcs import usage
 from pcs.common import reports
 from pcs.lib.errors import LibraryError
 
+from pcs_test.tier0.cli.wait_mixin import WaitMixin
 from pcs_test.tools import cli_test_framework as ctf
-
-WAIT_CALL_CMD = "cluster.wait_for_pcmk_idle"
-ERRORS_HAVE_OCCURRED = (
-    "Error: Errors have occurred, therefore pcs is unable to continue\n"
-)
-DEPRECATED_WAIT = (
-    "Deprecation Warning: Using '--wait' is deprecated. Instead, use the "
-    "'pcs status wait' command to wait for the cluster to settle into stable "
-    "state. Use the 'pcs status query resource' commands to verify that the "
-    "resource is in the expected state after the wait.\n"
-)
-ERROR_TIMEOUT = """\
-Error: waiting timeout
-
-timeout
-"""
 
 
 def _create_kwargs(**kwargs):
@@ -54,128 +39,31 @@ def _update_kwargs(**kwargs):
     )
 
 
-class WaitMixin:
-    """
-    Expects:
-      * cli_cmd - full pcs command without --wait
-      * lib_cmd - the library command the pcs command calls
-      * lib_args, lib_kwargs - expected arguments of the library call
-    """
-
-    def _lib_call(self, **kwargs):
-        return ctf.LibCallSpec(
-            self.lib_cmd, self.lib_args, self.lib_kwargs, **kwargs
-        )
-
-    def test_success_no_wait(self):
-        ctf.run(self.cli_cmd, self._lib_call())
-
-    def test_success_with_wait(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            [self._lib_call(), ctf.LibCallSpec(WAIT_CALL_CMD, (0,))],
-            stderr=DEPRECATED_WAIT,
-        )
-
-    def test_success_with_wait_timeout(self):
-        ctf.run(
-            self.cli_cmd + " --wait=10",
-            [self._lib_call(), ctf.LibCallSpec(WAIT_CALL_CMD, (10,))],
-            stderr=DEPRECATED_WAIT,
-        )
-
-    def test_error_does_not_continue_with_wait(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            self._lib_call(raises=LibraryError()),
-            exit_code=1,
-            stderr=DEPRECATED_WAIT + ERRORS_HAVE_OCCURRED,
-        )
-
-    def test_waiting_timeout_in_reports(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            [
-                self._lib_call(),
-                ctf.LibCallSpec(
-                    WAIT_CALL_CMD,
-                    (0,),
-                    raises=LibraryError(),
-                    reports=[
-                        reports.ReportItem.error(
-                            reports.messages.WaitForIdleTimedOut("timeout")
-                        )
-                    ],
-                ),
-            ],
-            exit_code=2,
-            stderr=DEPRECATED_WAIT + ERROR_TIMEOUT + ERRORS_HAVE_OCCURRED,
-        )
-
-    def test_waiting_timeout_in_exception(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            [
-                self._lib_call(),
-                ctf.LibCallSpec(
-                    WAIT_CALL_CMD,
-                    (0,),
-                    raises=LibraryError(
-                        reports.ReportItem.error(
-                            reports.messages.WaitForIdleTimedOut("timeout")
-                        )
-                    ),
-                ),
-            ],
-            exit_code=2,
-            stderr=DEPRECATED_WAIT + ERROR_TIMEOUT,
-        )
-
-    def test_waiting_error(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            [
-                self._lib_call(),
-                ctf.LibCallSpec(WAIT_CALL_CMD, (0,), raises=LibraryError()),
-            ],
-            exit_code=1,
-            stderr=DEPRECATED_WAIT + ERRORS_HAVE_OCCURRED,
-        )
-
-    def test_f_and_wait_mutually_exclusive(self):
-        ctf.run(
-            self.cli_cmd + " --wait -f foo",
-            exit_code=1,
-            stderr="Error: Only one of '--wait', '-f' can be used\n",
-        )
-
-    def test_invalid_wait_value(self):
-        ctf.run(
-            self.cli_cmd + " --wait=abc",
-            exit_code=1,
-            stderr="Error: 'abc' is not a valid interval value\n",
-        )
-
-
 class BundleCreateWait(WaitMixin, TestCase):
     cli_cmd = "resource bundle create B container docker image=img"
-    lib_cmd = "resource.bundle_create"
-    lib_args = ("B", "docker")
-    lib_kwargs = _create_kwargs(container_options={"image": "img"})
+    lib_call = ctf.LibCallSpec(
+        "resource.bundle_create",
+        ("B", "docker"),
+        _create_kwargs(container_options={"image": "img"}),
+    )
 
 
 class BundleResetWait(WaitMixin, TestCase):
     cli_cmd = "resource bundle reset B container image=img"
-    lib_cmd = "resource.bundle_reset"
-    lib_args = ("B",)
-    lib_kwargs = _create_kwargs(container_options={"image": "img"})
+    lib_call = ctf.LibCallSpec(
+        "resource.bundle_reset",
+        ("B",),
+        _create_kwargs(container_options={"image": "img"}),
+    )
 
 
 class BundleUpdateWait(WaitMixin, TestCase):
     cli_cmd = "resource bundle update B container image=img"
-    lib_cmd = "resource.bundle_update"
-    lib_args = ("B",)
-    lib_kwargs = _update_kwargs(container_options={"image": "img"})
+    lib_call = ctf.LibCallSpec(
+        "resource.bundle_update",
+        ("B",),
+        _update_kwargs(container_options={"image": "img"}),
+    )
 
 
 class BundleCreate(TestCase):
