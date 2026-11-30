@@ -108,9 +108,19 @@ endif
 
 stamps/install_python_embedded_mods_local: stamps/untar_python_src
 if LOCAL_BUILD
+if ENABLE_DOWNLOAD
+# lets pip download and install build dependencies of embedded python modules
 	for i in ${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src/*; do \
 		$(call build_python_bundle,$$i,/${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)); \
 	done;
+else
+# the local bundle is needed e.g. to run tests from the build tree
+# build dependencies are not downloaded, they must be present in the environment
+	for i in ${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src/*; do \
+		$(call build_python_bundle,$$i,/${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL),\
+			${pipinstallopts} ${pipinstallopts_no_isolation}); \
+	done;
+endif
 endif
 	touch $@
 
