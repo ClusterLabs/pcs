@@ -217,7 +217,8 @@ else
 	if test "x$(ruby_CFLAGS)" != "x"; then \
 		with_cflags='--with-cflags=$(ruby_CFLAGS)'; \
 	fi; \
-	gem_files=`$(FIND) "$(PCSD_BUNDLED_CACHE_DIR)" -type f -name '*.gem'` && \
+	$(MKDIR_P) $(PCSD_BUNDLED_CACHE_DIR) && \
+	gem_files=`$(FIND) "$(PCSD_BUNDLED_CACHE_DIR)" -type f -name '*.gem'`; \
 	if test "x$${gem_files}" != "x"; then \
 		$(GEM) install \
 			--force --verbose --no-document --local --no-user-install \
