@@ -133,7 +133,6 @@ endif
 
 stamps/install_ruby_deps_local:
 if LOCAL_BUILD
-if INSTALL_EMBEDDED_GEMS
 if ENABLE_DOWNLOAD
 	rm -rf .bundle Gemfile.lock
 	$(MKDIR_P) .bundle
@@ -193,6 +192,8 @@ else
 # presence is used (in the $(SPEC) rule) to decide how to generate the
 # "Provides: bundled(...)" lines, so a stale one would mislead that detection.
 	rm -f Gemfile.lock
+if INSTALL_EMBEDDED_GEMS
+# gems are installed from the local cache only when at least one is bundled
 	with_cflags=""; \
 	if test "x$(ruby_CFLAGS)" != "x"; then \
 		with_cflags='--with-cflags=$(ruby_CFLAGS)'; \

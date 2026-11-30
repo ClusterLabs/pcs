@@ -417,6 +417,9 @@ AC_DEFUN([PCS_CHECK_GEM], [
 			module_bundled=yes
 		fi
 	fi
+	if test "x$module_bundled" = "xyes"; then
+		embedded_gems=yes
+	fi
 	# Record the gem as an rpm Build/Requires dependency when it is used from the
 	# system instead of being bundled. That happens when:
 	#   * local build is disabled - all gems come from the system, or
@@ -529,6 +532,8 @@ AC_SUBST([PCSD_BUNDLED_DIR_LOCAL])
 AC_SUBST([PCSD_BUNDLED_CACHE_DIR])
 
 rm -rf Gemfile Gemfile.lock
+# set to yes by PCS_CHECK_GEM when at least one gem is to be bundled
+embedded_gems=no
 
 # Lists of ruby gems which pcs depends on, consumed by Makefile.am to generate
 # rpm rubygem() BuildRequires/Requires dependencies in the spec. A gem is listed
@@ -651,9 +656,14 @@ fi
 AC_SUBST([RACK_HANDLER])
 AC_SUBST([REQUIRE_RACKUP])
 
-if test "x$local_build" = "xyes" && test $(wc -l < Gemfile) -gt 2; then
-	GEM_HOME="$LIB_DIR/$PCSD_BUNDLED_DIR_ROOT_LOCAL"
-	SYSTEMD_GEM_HOME="Environment=GEM_HOME=$GEM_HOME"
+if test "x$local_build" = "xyes"; then
+	# GEM_HOME is set only when at least one gem is bundled. On a system
+	# where all gems come from the system there is nothing to embed, so no
+	# bundle directory is installed and the systemd unit gets no GEM_HOME.
+	if test "x$embedded_gems" = "xyes"; then
+		GEM_HOME="$LIB_DIR/$PCSD_BUNDLED_DIR_ROOT_LOCAL"
+		SYSTEMD_GEM_HOME="Environment=GEM_HOME=$GEM_HOME"
+	fi
 	if test "x$cache_only" != "xyes"; then
 		AC_CHECK_PROGS([BUNDLE], [bundle])
 		if test "x$BUNDLE" = "x"; then
