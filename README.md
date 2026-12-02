@@ -60,11 +60,23 @@ make install
 ```
 
 **Common configure options**:
-* `--enable-local-build` - downloads all Python dependencies which can be
-  bundled - see macros `PCS_CHECK_PYMOD` with 3rd argument `[yes]` in
-  `configure.ac`
-* `--enable-individual-bundling` - downloads only dependencies (both Python and
-  rubygems) which are not installed on the system
+* `--enable-local-build` - bundles dependencies with pcs instead of using them
+  from the system. Without `--enable-individual-bundling`, all Python modules
+  which can be bundled (see macros `PCS_CHECK_PYMOD` with 3rd argument `[yes]`
+  in `configure.ac`) and all Ruby gems are bundled, including Ruby default
+  gems.
+* `--enable-individual-bundling` - used together with `--enable-local-build`,
+  bundles only Python modules and Ruby gems which are missing on the system or
+  whose installed version does not meet the requirement, and reuses installed
+  system Python modules and Ruby gems. Reused system gems are pinned to their
+  installed versions.
+* `--enable-use-local-cache-only` - builds bundled dependencies from sources
+  already present in the local cache (`rpm/` for Python modules,
+  `pcsd/vendor/bundle/cache` for Ruby gems) and disables downloads. Recommended
+  mainly together with `--enable-individual-bundling`.
+
+Without `--enable-local-build`, all required Python modules and Ruby gems must
+be installed on the system, otherwise configure fails.
 
 If you are using GNU/Linux with systemd, it is now time to:
 ```shell
