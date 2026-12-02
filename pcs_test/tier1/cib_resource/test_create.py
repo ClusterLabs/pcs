@@ -1010,13 +1010,13 @@ class Bundle(ResourceTest):
         self.fixture_primitive("R1")
         self.assert_pcs_fail(
             "resource create R2 ocf:pcsmock:minimal bundle R1".split(),
-            "Error: 'R1' is not a bundle\n",
+            "Error: 'R1' is not a bundle\n" + ERRORS_HAVE_OCCURRED,
         )
 
     def test_bundle_id_does_not_exist(self):
         self.assert_pcs_fail(
             "resource create R1 ocf:pcsmock:minimal bundle B".split(),
-            "Error: bundle 'B' does not exist\n",
+            "Error: bundle 'B' does not exist\n" + ERRORS_HAVE_OCCURRED,
         )
 
     def test_primitive_already_in_bundle(self):

@@ -120,6 +120,7 @@ EXTRA_DIST		= \
 			  tier0/cli/reports/test_messages.py \
 			  tier0/cli/reports/test_processor.py \
 			  tier0/cli/resource/__init__.py \
+			  tier0/cli/resource/test_bundle.py \
 			  tier0/cli/resource/test_common.py \
 			  tier0/cli/resource/test_config.py\
 			  tier0/cli/resource/test_create.py \
@@ -151,6 +152,7 @@ EXTRA_DIST		= \
 			  tier0/cli/test_rule.py \
 			  tier0/cli/test_status.py \
 			  tier0/cli/test_stonith.py \
+			  tier0/cli/wait_mixin.py \
 			  tier0/common/__init__.py \
 			  tier0/common/communication/__init__.py \
 			  tier0/common/communication/test_logger.py \

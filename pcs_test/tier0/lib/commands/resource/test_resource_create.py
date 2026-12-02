@@ -11,16 +11,6 @@ from pcs_test.tools.command_env import get_env_tools
 from pcs_test.tools.metadata_dto import FIXTURE_KNOWN_META_NAMES_PRIMITIVE_META
 
 
-class AreMetaDisabled(TestCase):
-    def test_detect_is_disabled(self):
-        self.assertTrue(resource._are_meta_disabled({"target-role": "Stopped"}))
-        self.assertTrue(resource._are_meta_disabled({"target-role": "stopped"}))
-
-    def test_detect_is_not_disabled(self):
-        self.assertFalse(resource._are_meta_disabled({}))
-        self.assertFalse(resource._are_meta_disabled({"target-role": "any"}))
-
-
 def create(  # noqa: PLR0913
     env,
     *,
@@ -1754,17 +1744,18 @@ class CreateInToBundle(TestCase):
         self.config.runner.cib.load(resources=self.fixture_empty_resources)
         self.config.runner.pcmk.resource_agent_self_validation({})
         self.env_assist.assert_raise_library_error(
-            lambda: create_bundle(self.env_assist.get_env()),
+            lambda: create_bundle(self.env_assist.get_env())
+        )
+        self.env_assist.assert_reports(
             [
                 fixture.error(
                     reports.codes.ID_NOT_FOUND,
                     id="B",
                     expected_types=["bundle"],
-                    context_type="resources",
+                    context_type="",
                     context_id="",
                 )
-            ],
-            expected_in_processor=False,
+            ]
         )
 
     def test_id_not_bundle(self):
@@ -1778,7 +1769,9 @@ class CreateInToBundle(TestCase):
         self.config.runner.pcmk.resource_agent_self_validation({})
 
         self.env_assist.assert_raise_library_error(
-            lambda: create_bundle(self.env_assist.get_env()),
+            lambda: create_bundle(self.env_assist.get_env())
+        )
+        self.env_assist.assert_reports(
             [
                 fixture.error(
                     reports.codes.ID_BELONGS_TO_UNEXPECTED_TYPE,
@@ -1786,8 +1779,7 @@ class CreateInToBundle(TestCase):
                     expected_types=["bundle"],
                     current_type="primitive",
                 )
-            ],
-            expected_in_processor=False,
+            ]
         )
 
     def test_bundle_not_empty(self):
