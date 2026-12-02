@@ -1,0 +1,332 @@
+# https://tmt.readthedocs.io/en/stable/spec/plans.html
+# https://tmt.readthedocs.io/en/stable/spec/plans.html#discover
+discover:
+  how: fmf
+
+# https://tmt.readthedocs.io/en/stable/spec/plans.html#environment
+environment:
+  # Package indexes used for downloading bundled dependencies, the defaults
+  # are the upstream ones. Override by e.g. 'tmt run -e PIP_INDEX_URL=<url>'.
+  # In CI they are set from PCS_PYPI_REGISTRY and PCS_RUBYGEMS_REGISTRY, see
+  # .gitlab-ci.yml.
+  # python package index used by pip
+  PIP_INDEX_URL: https://pypi.org/simple
+  # mirror for all ruby gem sources used by bundler, must not be empty
+  BUNDLE_MIRROR__ALL: https://rubygems.org/
+
+# https://tmt.readthedocs.io/en/stable/spec/plans.html#prepare
+prepare:
+  # https://docs.testing-farm.io/Testing%20Farm/0.1/test-environment.html#_tag_repository
+  - name: Disable testing-farm RHEL repos that may contain packages of
+          different versions than we want
+    when: distro == rhel, centos-stream
+    how: shell
+    script:
+      - |
+        for repo in testing-farm-tag-repository \
+            testing-farm-tag-repository-mainline \
+            testing-farm-tag-repository-z-stream; do
+          if dnf repolist --enabled -v | grep "^Repo-id\s*:\s*${repo}$"; then
+            dnf config-manager --set-disabled "${repo}"
+          fi;
+        done
+
+  - name: Enable testing-farm HighAvailability RHEL repo
+    when: distro == rhel, centos-stream
+    how: shell
+    script:
+      - |
+        for repo in rhel-HighAvailability \
+            highavailability; do
+          if dnf repolist --disabled -v |
+              grep "^Repo-id\s*:\s*${repo}$"; then
+            dnf config-manager --set-enabled "${repo}"
+          fi;
+        done
+
+  - name: Install common packages required for pcs
+    how: install
+    package:
+      - autoconf
+      - automake
+      - bash
+      - bzip2
+      - coreutils
+      - curl
+      - diffutils
+      - findutils
+      - gawk
+      # for building c extentsions for python and ruby modules
+      - gcc
+      - git
+      - make
+      - nss-tools
+      - pkgconf-pkg-config
+      - psmisc
+      - sed
+      - systemd
+      - tar
+      - time
+      - wget
+      - xz
+      # minimum python packages for pcs ./configure --enable-tests-only
+      - python3-pip
+      # dacite, pyagentx and others
+      - python3-setuptools
+      - python3-wheel
+      # pcs python development requirements
+      - python3-devel
+      # minimum ruby packages required for pcs ./configure --enable-tests-only
+      - ruby-devel
+      # packages required for rpm build
+      - redhat-rpm-config
+      - rpm-build
+      - rpmdevtools
+      # packages required for pcs smoke test
+      - procps-ng
+      - shadow-utils
+      - util-linux
+      # packages required for tier1 pcs tests
+      - booth-site
+
+# https://tmt.readthedocs.io/en/stable/spec/plans.html#execute
+execute:
+  how: tmt
+
+# https://tmt.readthedocs.io/en/stable/spec/plans.html#finish
+finish:
+  - name: Gather some system info
+    how: shell
+    script:
+      - mkdir -p $TMT_PLAN_DATA/misc
+      - cp -r /etc/yum.repos.d/ $TMT_PLAN_DATA/misc/repo_files
+      - rpm -qa booth* corosync* fence-agents* pacemaker* resource-agents* sbd
+        | tee $TMT_PLAN_DATA/misc/cluster_packages.log
+      - dnf repolist --all | tee $TMT_PLAN_DATA/misc/repolist.log
+      - dnf list --installed | tee $TMT_PLAN_DATA/misc/installed.log
+      - rpm -qa | sort | tee $TMT_PLAN_DATA/misc/packages.log
+      - lscpu | tee $TMT_PLAN_DATA/misc/lscpu.log
+      - free -h | tee $TMT_PLAN_DATA/misc/free.log
+      - "ausearch -m AVC,USER_AVC,SELINUX_ERR,USER_SELINUX_ERR -ts boot || : \
+        | tee $TMT_PLAN_DATA/misc/ausearch.log"
+      - sysctl -e crypto.fips_enabled | tee $TMT_PLAN_DATA/misc/fips_status.log
+
+
+/system:
+  summary: Run tests with dependencies installed from system packages
+
+  environment+:
+    CONFIGURE_OPTIONS: >-
+        --enable-local-build
+        --enable-individual-bundling
+        --enable-dev-tests
+        --enable-webui
+        --enable-destructive-tests
+    CONFIGURE_OPTIONS_DISTCHECK: >-
+        --enable-local-build
+        --enable-individual-bundling
+    # same as CONFIGURE_OPTIONS without --enable-dev-tests to avoid installing
+    # development tools (mypy, ruff, typos, ...) into the system python
+    CONFIGURE_OPTIONS_RPM_BUILD: >-
+        --enable-local-build
+        --enable-individual-bundling
+        --enable-webui
+        --enable-destructive-tests
+    SPEC_CONFIGURE_BUNDLE_OPTIONS: >-
+        --enable-local-build
+        --enable-individual-bundling
+        --enable-use-local-cache-only
+
+  prepare+:
+    - name: Install common system python packages
+      how: install
+      package:
+        - python3-cryptography
+        - python3-lxml
+        - python3-pyparsing
+        - python3-tornado
+
+    - name: Install python3-pycurl system package
+      when: distro == fedora, rhel-9, centos-stream-9
+      how: install
+      package:
+        - python3-pycurl
+
+    - name: Install python3-dateutil system package
+      when: distro <= rhel-10, centos-stream-10, fedora
+      how: install
+      package:
+        - python3-dateutil
+
+    - name: Install python3-isodate system package
+      when: distro == fedora
+      how: install
+      package:
+        - python3-isodate
+
+    - name: Install dependencies for bundled python3-pycurl and rubygem-curb
+      when: distro >= rhel-10, centos-stream-10
+      how: install
+      package:
+        - libcurl-devel
+        - openssl-devel
+
+    - name: Install common system rubygem packages
+      how: install
+      package:
+        - rubygem-rexml
+        - rubygem-test-unit
+
+    - name: Install system rubygem packages
+      when: distro == fedora
+      how: install
+      package:
+        - rubygem-backports
+        - rubygem-childprocess
+        - rubygem-curb
+        - rubygem-puma
+        - rubygem-rack
+        - rubygem-sinatra
+
+    - name: Install rubygem-rackup system package
+      when: distro >= fedora-43
+      how: install
+      package:
+        - rubygem-rackup
+
+    - name: Install corosync-qdevice-devel on CentOS-Stream-9
+      # required dependency for the rpm build on CentOS-Stream9 / RHEL-9.*
+      # provided by rhel-buildroot repository on RHEL-9.*
+      # missing in standard CentOS-Stream-9 repositories
+      # installing from 'testing-farm-tag-repository'
+      when: distro == centos-stream-9
+      how: shell
+      script:
+        - dnf install -y --enablerepo=testing-farm-tag-repository
+          corosync-qdevice-devel
+
+  /linters:
+    summary: Run linters on pcs source code
+
+    discover+:
+      test:
+        - autotools$
+        - ruff_lint$
+        - ruff_format_check$
+        - mypy$
+        - mypy_unused_configs$
+        - typos$
+
+    prepare+:
+      - &dev_venv
+        name: Create python virtual environment for development tools
+        # --enable-dev-tests makes 'make' install development tools (mypy,
+        # ruff, typos, ...) by pip, the venv keeps them out of the system
+        # python. The venv is activated for all following tests via
+        # TMT_PLAN_ENVIRONMENT_FILE, so configure detects its python and pip.
+        # The venv is outside of the source tree to keep linters away from it.
+        how: shell
+        script:
+          - |
+            venv=/var/tmp/pcs-dev-venv &&
+            python3 -m venv --clear --system-site-packages "$venv" &&
+            echo "VIRTUAL_ENV=$venv" >> "$TMT_PLAN_ENVIRONMENT_FILE" &&
+            echo "PATH=$venv/bin:$PATH" >> "$TMT_PLAN_ENVIRONMENT_FILE"
+
+  /tier0:
+    summary: Run python and ruby tier0 tests
+
+    discover+:
+      test:
+        - autotools$
+        - python_tier0_tests$
+        - ruby_tests$
+
+    prepare+:
+      - *dev_venv
+
+      - name: Make sure that tier0 tests run without cluster packages installed
+        how: shell
+        script:
+          - dnf remove -y 'corosync*' 'pacemaker*' 'fence-agents*' \
+            'resource-agents*' 'booth*' 'sbd*'
+
+
+  /tier1: &tier1
+    summary: Run distcheck, rpm_build, tier1 and smoke tests
+
+    discover+:
+      test:
+        - distcheck$
+        - autotools_rpmbuild$
+        - rpm_build$
+        - python_tier1_tests$
+        - python_smoke_tests$
+
+    provision+:
+      # https://tmt.readthedocs.io/en/stable/spec/hardware.html
+      hardware:
+        cpu:
+          processors: ">= 6"
+
+
+/bundled:
+  summary: Run tests with dependencies bundled from upstream sources
+
+  environment+:
+    CONFIGURE_OPTIONS: >-
+        --enable-local-build
+        --enable-dev-tests
+        --enable-webui
+        --enable-destructive-tests
+    CONFIGURE_OPTIONS_DISTCHECK: >-
+        --enable-local-build
+    # same as CONFIGURE_OPTIONS without --enable-dev-tests to avoid installing
+    # development tools (mypy, ruff, typos, ...) into the system python
+    CONFIGURE_OPTIONS_RPM_BUILD: >-
+        --enable-local-build
+        --enable-webui
+        --enable-destructive-tests
+    SPEC_CONFIGURE_BUNDLE_OPTIONS: >-
+        --enable-local-build
+
+  prepare+:
+    - name: Install dependencies for bundled modules
+      how: install
+      package:
+        # pycurl, curb
+        - libcurl-devel
+        # cryptography
+        - libffi-devel
+        # lxml
+        - libxml2-devel
+        - libxslt-devel
+        # cryptography, pycurl, curb
+        - openssl-devel
+        # isodate
+        - python3-setuptools_scm
+
+  /linters_tier0:
+    summary: Run linters and python and ruby tier0 tests
+
+    discover+:
+      test:
+        - autotools$
+        - ruff_lint$
+        - ruff_format_check$
+        - mypy$
+        - mypy_unused_configs$
+        - typos$
+        - python_tier0_tests$
+        - ruby_tests$
+
+    prepare+:
+      - *dev_venv
+
+      - name: Make sure that tier0 tests run without cluster packages installed
+        how: shell
+        script:
+          - dnf remove -y 'corosync*' 'pacemaker*' 'fence-agents*' \
+            'resource-agents*' 'booth*' 'sbd*'
+
+  /tier1: *tier1
