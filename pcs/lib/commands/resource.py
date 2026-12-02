@@ -1,7 +1,6 @@
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from functools import partial
 from typing import Any, cast
 
 from lxml.etree import _Element
@@ -32,7 +31,6 @@ from pcs.lib.cib.tag import expand_tag
 from pcs.lib.cib.tools import (
     ElementNotFound,
     IdProvider,
-    find_element_by_tag_and_id,
     get_element_by_id,
     get_elements_by_ids,
     get_pacemaker_version_by_which_cib_was_validated,
@@ -418,9 +416,38 @@ def _validate_clone_meta_attributes(
             )
 
 
-_find_bundle = partial(
-    find_element_by_tag_and_id, cib_const.TAG_RESOURCE_BUNDLE
-)
+def _find_bundle_elem(
+    cib: _Element, bundle_id: str, report_processor: reports.ReportProcessor
+) -> _Element:
+    """
+    Find a bundle element in CIB and handle errors.
+
+    cib -- CIB
+    bundle_id -- name of the bundle
+    """
+    try:
+        bundle_el = get_element_by_id(cib, bundle_id)
+    except ElementNotFound as exc:
+        report_processor.report(
+            ReportItem.error(
+                reports.messages.IdNotFound(
+                    bundle_id, expected_types=["bundle"]
+                )
+            )
+        )
+        raise LibraryError() from exc
+    if not resource.bundle.is_bundle(bundle_el):
+        report_processor.report(
+            ReportItem.error(
+                reports.messages.IdBelongsToUnexpectedType(
+                    bundle_id,
+                    expected_types=["bundle"],
+                    current_type=bundle_el.tag,
+                )
+            )
+        )
+        raise LibraryError()
+    return bundle_el
 
 
 def create(  # noqa: PLR0913
@@ -892,8 +919,9 @@ def create_into_bundle(  # noqa: PLR0913
     if ensure_disabled:
         resource.common.disable(primitive_element, id_provider)
 
-    # the bundle element already exists or LibraryError is raised
-    bundle_el = cast(_Element, _find_bundle(resources_section, bundle_id))
+    bundle_el = _find_bundle_elem(
+        resources_section, bundle_id, env.report_processor
+    )
     if not resource.bundle.is_pcmk_remote_accessible(bundle_el):
         env.report_processor.report(
             ReportItem(
@@ -1019,8 +1047,8 @@ def bundle_reset(  # noqa: PLR0913
     # Since bundle_reset command doesn't change container type, there is no
     # need to check and upgrade CIB schema version.
     resources_section = get_resources(env.get_cib())
-    bundle_element = cast(  # _find_bundle raises on element not found
-        _Element, _find_bundle(resources_section, bundle_id)
+    bundle_element = _find_bundle_elem(
+        resources_section, bundle_id, env.report_processor
     )
     if env.report_processor.report_list(
         resource.bundle.validate_reset_to_minimal(bundle_element)
@@ -1068,9 +1096,9 @@ def bundle_update(  # noqa: PLR0913
     container_options: Mapping[str, str] | None = None,
     network_options: Mapping[str, str] | None = None,
     port_map_add: Sequence[Mapping[str, str]] | None = None,
-    port_map_remove: StringCollection | None = None,
+    port_map_remove: StringSequence | None = None,
     storage_map_add: Sequence[Mapping[str, str]] | None = None,
-    storage_map_remove: StringCollection | None = None,
+    storage_map_remove: StringSequence | None = None,
     meta_attributes: Mapping[str, str] | None = None,
     force_options: bool = False,
 ) -> None:
@@ -1104,8 +1132,8 @@ def bundle_update(  # noqa: PLR0913
 
     # no need to run validations related to remote and guest nodes as those
     # nodes can only be created from primitive resources
-    bundle_element = cast(  # _find_bundle raises on element not found
-        _Element, _find_bundle(resources_section, bundle_id)
+    bundle_element = _find_bundle_elem(
+        resources_section, bundle_id, env.report_processor
     )
     if env.report_processor.report_list(
         resource.bundle.validate_update(
@@ -2770,7 +2798,7 @@ def stop(
     for el in resource_elements:
         resources_to_stop.extend(resource.common.find_primitives(el))
         # we also need to disable bundle resources
-        if resource.common.is_bundle(el):
+        if resource.bundle.is_bundle(el):
             resources_to_stop.append(el)
 
     resource_ids = []

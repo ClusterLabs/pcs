@@ -30,21 +30,18 @@ class Basics(TestCase):
     def test_nonexisting_id(self):
         self.config.runner.cib.load()
         self.env_assist.assert_raise_library_error(
-            lambda: resource.bundle_update(self.env_assist.get_env(), "B1"),
+            lambda: resource.bundle_update(self.env_assist.get_env(), "B1")
+        )
+        self.env_assist.assert_reports(
             [
-                (
-                    severities.ERROR,
+                fixture.error(
                     report_codes.ID_NOT_FOUND,
-                    {
-                        "id": "B1",
-                        "expected_types": ["bundle"],
-                        "context_type": "resources",
-                        "context_id": "",
-                    },
-                    None,
-                ),
-            ],
-            expected_in_processor=False,
+                    id="B1",
+                    expected_types=["bundle"],
+                    context_type="",
+                    context_id="",
+                )
+            ]
         )
 
     def test_not_bundle_id(self):
@@ -56,20 +53,17 @@ class Basics(TestCase):
             """
         )
         self.env_assist.assert_raise_library_error(
-            lambda: resource.bundle_update(self.env_assist.get_env(), "B1"),
+            lambda: resource.bundle_update(self.env_assist.get_env(), "B1")
+        )
+        self.env_assist.assert_reports(
             [
-                (
-                    severities.ERROR,
+                fixture.error(
                     report_codes.ID_BELONGS_TO_UNEXPECTED_TYPE,
-                    {
-                        "id": "B1",
-                        "expected_types": ["bundle"],
-                        "current_type": "primitive",
-                    },
-                    None,
-                ),
-            ],
-            expected_in_processor=False,
+                    id="B1",
+                    expected_types=["bundle"],
+                    current_type="primitive",
+                )
+            ]
         )
 
     def test_no_updates(self):

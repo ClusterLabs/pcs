@@ -1,7 +1,6 @@
 from unittest import TestCase
 
 from pcs.common import reports
-from pcs.common.reports import ReportItemSeverity as severities
 from pcs.common.reports import codes as report_codes
 from pcs.lib.commands.resource import bundle_reset
 
@@ -73,21 +72,18 @@ class MinimalMixin(BaseMixin, SetUpMixin):
 
     def test_nonexistent_id(self):
         self.env_assist.assert_raise_library_error(
-            lambda: self.bundle_reset(bundle_id="B0"),
+            lambda: self.bundle_reset(bundle_id="B0")
+        )
+        self.env_assist.assert_reports(
             [
-                (
-                    severities.ERROR,
+                fixture.error(
                     report_codes.ID_NOT_FOUND,
-                    {
-                        "id": "B0",
-                        "expected_types": ["bundle"],
-                        "context_type": "resources",
-                        "context_id": "",
-                    },
-                    None,
-                ),
-            ],
-            expected_in_processor=False,
+                    id="B0",
+                    expected_types=["bundle"],
+                    context_type="",
+                    context_id="",
+                )
+            ]
         )
 
     def test_no_options_set(self):
