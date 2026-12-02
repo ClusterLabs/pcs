@@ -662,7 +662,13 @@ if test "x$tests_only" != "xyes"; then
 	# check, because listing the same gem twice in the Gemfile with different
 	# version specs causes bundler to fail.
 	PCS_CHECK_GEM([base64], [>= 0.1.0])
-	PCS_CHECK_GEM([logger])
+	# sinatra >= 4.1.0 requires logger >= 1.6.0
+	AC_RUBY_GEM([sinatra], [< 4.1.0], [need_new_logger=no], [need_new_logger=yes], [need_new_logger=yes])
+	logger_version=""
+	if test "x$need_new_logger" = "xyes"; then
+		logger_version=">= 1.6.0"
+	fi
+	PCS_CHECK_GEM([logger], [$logger_version])
 	PCS_CHECK_GEM([rexml])
 	# Bundled Gems
 	PCS_CHECK_GEM([test-unit])
