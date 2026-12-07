@@ -73,6 +73,35 @@ variables:
     description: Set to $TEST_FILTER to use a predefined test filter or specify
       a custom one.
     value: $TEST_FILTER
+  # PCS_PYPI_REGISTRY and PCS_RUBYGEMS_REGISTRY are expected to be defined in
+  # the project CI/CD variables. They are not defined here because a variable
+  # shown in the "Run pipeline" form overrides a project CI/CD variable of the
+  # same name.
+  # The registries default to empty, which means the tests run against the
+  # upstream pypi.org and rubygems.org. The other option is the internal
+  # registry, passed as a reference to the PCS_* CI/CD variables. To run the
+  # tests against any other registry, trigger the pipeline with the
+  # ci.variable git push option or via the pipelines API.
+  TFCLI_ENV_PYPI_REGISTRY:
+    description: URL of a python package index to be used by pip instead of
+      the default one. Default is empty, which means the default index
+      defined in the tmt plan is used (https://pypi.org/simple). The other
+      option is the internal registry defined in the PCS_PYPI_REGISTRY
+      CI/CD variable.
+    value: ""
+    options:
+      - ""
+      - $PCS_PYPI_REGISTRY
+  TFCLI_ENV_RUBYGEMS_REGISTRY:
+    description: URL of a ruby gems repository to be used by bundler instead
+      of the default one. Default is empty, which means the default
+      repository defined in the tmt plan is used (https://rubygems.org/).
+      The other option is the internal registry defined in the
+      PCS_RUBYGEMS_REGISTRY CI/CD variable.
+    value: ""
+    options:
+      - ""
+      - $PCS_RUBYGEMS_REGISTRY
   TFCLI_TMT_PREPARE: $ENABLE_FIPS
   TF_REQUEST_ID_FILE: /tmp/tf_request_id-$CI_JOB_ID
   TF_EXIT_CODE_FILE: /tmp/tf_exit_code-$CI_JOB_ID
@@ -206,6 +235,8 @@ variables:
       --compose $TF_COMPOSE
       --context distro=$TMT_DISTRO
       --environment COMPOSE_NAME=$COMPOSE_NAME
+      ${TFCLI_ENV_PYPI_REGISTRY:+--environment PIP_INDEX_URL=$TFCLI_ENV_PYPI_REGISTRY}
+      ${TFCLI_ENV_RUBYGEMS_REGISTRY:+--environment BUNDLE_MIRROR__ALL=$TFCLI_ENV_RUBYGEMS_REGISTRY}
       --plan "$TMT_PLAN"
       --plan-filter "$TFCLI_PLAN_FILTER"
       --test-filter "$TFCLI_TEST_FILTER"
