@@ -41,6 +41,41 @@ alternative is genuinely confusing — not as a default practice.
   managers, etc.)
 - Use type annotations
 
+### How to use type annotations
+
+**Input parameters:**
+- Use the smallest interface possible
+- For iterables, use the smallest interface that can be iterated more than
+  once: `Collection` by default; `Sequence` when you need order or indexing.
+  Avoid `Iterable`, as it accepts one-shot iterators (generators, map, filter,
+  …). Code that iterates its input more than once silently sees nothing on the
+  second pass.
+- For library commands, avoid `Collection` and use `Sequence`. The commands may
+  be called over the network, where deserialized data contain lists, not sets.
+  `Collection` admits sets, which may lead implementers to assume items are
+  unique. Network input contains lists and may contain duplicate items, so
+  handle them explicitly.
+- For string iterables, use `StringCollection` or `StringSequence`
+  (`StringSequence` for library commands) from `pcs.common.types` —
+  `Sequence[str]` and `Collection[str]` also accept a plain `str`. Avoid
+  `StringIterable` — it accepts one-shot iterators.
+
+**Output value:**
+- Annotate the concrete type the function returns (e.g. `list[str]`,
+  `dict[str, Foo]`), not an abstract interface such as `Sequence` or `Mapping`.
+  Exception: generator functions — `Iterator[...]` / `Generator[...]`.
+
+**Avoid `typing.cast`:**
+- `typing.cast` breaks the chain of type checks for a variable and may
+  introduce bugs
+- Use `assert` for conditions that cannot fail (invariants guaranteed by
+  earlier code) instead — it provides a runtime check instead of silently
+  hiding a potential error; add a comment explaining why the assert is used —
+  example in [architecture/cib.md](architecture/cib.md#getparent-type-narrowing)
+
+**Legacy code:**
+- These rules are for new and modified code, not a reason to refactor
+
 ## Dependencies
 
 - **Minimize dependencies** — the app is maintained long-term
