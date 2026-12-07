@@ -1,8 +1,6 @@
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import contextmanager
-from functools import partial
 from typing import Any, cast
 
 from lxml.etree import _Element
@@ -33,7 +31,6 @@ from pcs.lib.cib.tag import expand_tag
 from pcs.lib.cib.tools import (
     ElementNotFound,
     IdProvider,
-    find_element_by_tag_and_id,
     get_element_by_id,
     get_elements_by_ids,
     get_pacemaker_version_by_which_cib_was_validated,
@@ -66,7 +63,6 @@ from pcs.lib.pacemaker.live import (
 )
 from pcs.lib.pacemaker.state import (
     ResourceNotFound,
-    ensure_resource_state,
     get_resource_state,
     info_resource_state,
     is_resource_managed,
@@ -98,21 +94,6 @@ from pcs.lib.validate import ValueTimeInterval
 from pcs.lib.xml_tools import etree_to_str, get_root
 
 
-@contextmanager
-def resource_environment(
-    env: LibraryEnvironment,
-    wait: WaitType = False,
-    wait_for_resource_ids=None,
-    resource_state_reporter=info_resource_state,
-    required_cib_version=None,
-):
-    wait_timeout = env.ensure_wait_satisfiable(wait)
-    yield get_resources(env.get_cib(required_cib_version))
-    _push_cib_wait(
-        env, wait_timeout, wait_for_resource_ids, resource_state_reporter
-    )
-
-
 def _get_resource_state_wait(
     env: LibraryEnvironment,
     wait_timeout: int = -1,
@@ -130,29 +111,6 @@ def _get_resource_state_wait(
             ]
         ).has_errors:
             raise LibraryError()
-
-
-def _push_cib_wait(
-    env: LibraryEnvironment,
-    wait_timeout: int = -1,
-    wait_for_resource_ids: StringCollection | None = None,
-    resource_state_reporter: Callable[
-        [_Element, str], ReportItem
-    ] = info_resource_state,
-) -> None:
-    env.push_cib(wait_timeout=wait_timeout)
-    _get_resource_state_wait(
-        env, wait_timeout, wait_for_resource_ids, resource_state_reporter
-    )
-
-
-def _ensure_disabled_after_wait(disabled_after_wait):
-    def inner(state, resource_id):
-        return ensure_resource_state(
-            not disabled_after_wait, state, resource_id
-        )
-
-    return inner
 
 
 def _get_resource_agent_name(
@@ -458,13 +416,38 @@ def _validate_clone_meta_attributes(
             )
 
 
-_find_bundle = partial(
-    find_element_by_tag_and_id, cib_const.TAG_RESOURCE_BUNDLE
-)
+def _find_bundle_elem(
+    cib: _Element, bundle_id: str, report_processor: reports.ReportProcessor
+) -> _Element:
+    """
+    Find a bundle element in CIB and handle errors.
 
-
-def _are_meta_disabled(meta_attributes: Mapping[str, str]) -> bool:
-    return meta_attributes.get("target-role", "Started").lower() == "stopped"
+    cib -- CIB
+    bundle_id -- name of the bundle
+    """
+    try:
+        bundle_el = get_element_by_id(cib, bundle_id)
+    except ElementNotFound as exc:
+        report_processor.report(
+            ReportItem.error(
+                reports.messages.IdNotFound(
+                    bundle_id, expected_types=["bundle"]
+                )
+            )
+        )
+        raise LibraryError() from exc
+    if not resource.bundle.is_bundle(bundle_el):
+        report_processor.report(
+            ReportItem.error(
+                reports.messages.IdBelongsToUnexpectedType(
+                    bundle_id,
+                    expected_types=["bundle"],
+                    current_type=bundle_el.tag,
+                )
+            )
+        )
+        raise LibraryError()
+    return bundle_el
 
 
 def create(  # noqa: PLR0913
@@ -936,8 +919,9 @@ def create_into_bundle(  # noqa: PLR0913
     if ensure_disabled:
         resource.common.disable(primitive_element, id_provider)
 
-    # the bundle element already exists or LibraryError is raised
-    bundle_el = cast(_Element, _find_bundle(resources_section, bundle_id))
+    bundle_el = _find_bundle_elem(
+        resources_section, bundle_id, env.report_processor
+    )
     if not resource.bundle.is_pcmk_remote_accessible(bundle_el):
         env.report_processor.report(
             ReportItem(
@@ -959,78 +943,46 @@ def create_into_bundle(  # noqa: PLR0913
 
 
 def bundle_create(  # noqa: PLR0913
-    env,
-    bundle_id,
-    container_type,
+    env: LibraryEnvironment,
+    bundle_id: str,
+    container_type: str,
     *,
-    container_options=None,
-    network_options=None,
-    port_map=None,
-    storage_map=None,
-    meta_attributes=None,
-    force_options=False,
-    ensure_disabled=False,
-    wait=False,
-):
+    container_options: Mapping[str, str] | None = None,
+    network_options: Mapping[str, str] | None = None,
+    port_map: Sequence[Mapping[str, str]] | None = None,
+    storage_map: Sequence[Mapping[str, str]] | None = None,
+    meta_attributes: Mapping[str, str] | None = None,
+    force_options: bool = False,
+    ensure_disabled: bool = False,
+) -> None:
     """
     Create a new bundle containing no resources
 
-    LibraryEnvironment env -- provides communication with externals
-    string bundle_id -- id of the new bundle
-    string container_type -- container engine name (docker, lxc...)
-    dict container_options -- container options
-    dict network_options -- network options
-    list of dict port_map -- a list of port mapping options
-    list of dict storage_map -- a list of storage mapping options
-    dict meta_attributes -- bundle's meta attributes
-    bool force_options -- return warnings instead of forceable errors
-    bool ensure_disabled -- set the bundle's target-role to "Stopped"
-    mixed wait -- False: no wait, None: wait default timeout, int: wait timeout
+    bundle_id -- id of the new bundle
+    container_type -- container engine name (docker, lxc...)
+    container_options -- container options
+    network_options -- network options
+    port_map -- a list of port mapping options
+    storage_map -- a list of storage mapping options
+    meta_attributes -- bundle's meta attributes
+    force_options -- return warnings instead of forceable errors
+    ensure_disabled -- set the bundle's target-role to "Stopped"
     """
-    if wait is not False:
-        # deprecated in the first version of 0.12
-        env.report_processor.report(
-            reports.ReportItem.deprecation(
-                reports.messages.ResourceWaitDeprecated()
-            )
-        )
-
     container_options = container_options or {}
     network_options = network_options or {}
     port_map = port_map or []
     storage_map = storage_map or []
     meta_attributes = meta_attributes or {}
 
-    with resource_environment(
-        env,
-        wait,
-        [bundle_id],
-        _ensure_disabled_after_wait(
-            ensure_disabled or _are_meta_disabled(meta_attributes)
-        ),
-        required_cib_version=(
-            Version(3, 2, 0) if container_type == "podman" else None
-        ),
-    ) as resources_section:
-        # no need to run validations related to remote and guest nodes as those
-        # nodes can only be created from primitive resources
-        id_provider = IdProvider(resources_section)
-        if env.report_processor.report_list(
-            resource.bundle.validate_new(
-                id_provider,
-                bundle_id,
-                container_type,
-                container_options,
-                network_options,
-                port_map,
-                storage_map,
-                meta_attributes,
-                force_options,
-            )
-        ).has_errors:
-            raise LibraryError()
-        bundle_element = resource.bundle.append_new(
-            resources_section,
+    resources_section = get_resources(
+        env.get_cib(Version(3, 2, 0) if container_type == "podman" else None)
+    )
+    id_provider = IdProvider(resources_section)
+
+    # no need to run validations related to remote and guest nodes as those
+    # nodes can only be created from primitive resources
+    if env.report_processor.report_list(
+        resource.bundle.validate_new(
             id_provider,
             bundle_id,
             container_type,
@@ -1039,139 +991,130 @@ def bundle_create(  # noqa: PLR0913
             port_map,
             storage_map,
             meta_attributes,
+            force_options,
         )
-        if ensure_disabled:
-            resource.common.disable(bundle_element, id_provider)
+    ).has_errors:
+        raise LibraryError()
+    bundle_element = resource.bundle.append_new(
+        resources_section,
+        id_provider,
+        bundle_id,
+        container_type,
+        container_options,
+        network_options,
+        port_map,
+        storage_map,
+        meta_attributes,
+    )
+    if ensure_disabled:
+        resource.common.disable(bundle_element, id_provider)
+
+    env.push_cib()
 
 
 def bundle_reset(  # noqa: PLR0913
-    env,
-    bundle_id,
+    env: LibraryEnvironment,
+    bundle_id: str,
     *,
-    container_options=None,
-    network_options=None,
-    port_map=None,
-    storage_map=None,
-    meta_attributes=None,
-    force_options=False,
-    ensure_disabled=False,
-    wait=False,
-):
+    container_options: Mapping[str, str] | None = None,
+    network_options: Mapping[str, str] | None = None,
+    port_map: Sequence[Mapping[str, str]] | None = None,
+    storage_map: Sequence[Mapping[str, str]] | None = None,
+    meta_attributes: Mapping[str, str] | None = None,
+    force_options: bool = False,
+    ensure_disabled: bool = False,
+) -> None:
     """
     Remove configuration of bundle bundle_id and create new one into it.
 
-    LibraryEnvironment env -- provides communication with externals
-    string bundle_id -- id of the bundle to reset
-    dict container_options -- container options
-    dict network_options -- network options
-    list of dict port_map -- a list of port mapping options
-    list of dict storage_map -- a list of storage mapping options
-    dict meta_attributes -- bundle's meta attributes
-    bool force_options -- return warnings instead of forceable errors
-    bool ensure_disabled -- set the bundle's target-role to "Stopped"
-    mixed wait -- False: no wait, None: wait default timeout, int: wait timeout
+    bundle_id -- id of the bundle to reset
+    container_options -- container options
+    network_options -- network options
+    port_map -- a list of port mapping options
+    storage_map -- a list of storage mapping options
+    meta_attributes -- bundle's meta attributes
+    force_options -- return warnings instead of forceable errors
+    ensure_disabled -- set the bundle's target-role to "Stopped"
     """
-    if wait is not False:
-        # deprecated in the first version of 0.12
-        env.report_processor.report(
-            reports.ReportItem.deprecation(
-                reports.messages.ResourceWaitDeprecated()
-            )
-        )
-
     container_options = container_options or {}
     network_options = network_options or {}
     port_map = port_map or []
     storage_map = storage_map or []
     meta_attributes = meta_attributes or {}
 
-    with resource_environment(
-        env,
-        wait,
-        [bundle_id],
-        _ensure_disabled_after_wait(
-            ensure_disabled or _are_meta_disabled(meta_attributes)
-        ),
-        # The only requirement for CIB schema version currently is:
-        #   if container_type == "podman" then required_version = '3.2.0'
-        # Since bundle_reset command doesn't change container type, there is no
-        # need to check and upgrade CIB schema version.
-    ) as resources_section:
-        bundle_element = _find_bundle(resources_section, bundle_id)
-        if env.report_processor.report_list(
-            resource.bundle.validate_reset_to_minimal(bundle_element)
-        ).has_errors:
-            raise LibraryError()
-        resource.bundle.reset_to_minimal(bundle_element)
+    # The only requirement for CIB schema version currently is:
+    #   if container_type == "podman" then required_version = '3.2.0'
+    # Since bundle_reset command doesn't change container type, there is no
+    # need to check and upgrade CIB schema version.
+    resources_section = get_resources(env.get_cib())
+    bundle_element = _find_bundle_elem(
+        resources_section, bundle_id, env.report_processor
+    )
+    if env.report_processor.report_list(
+        resource.bundle.validate_reset_to_minimal(bundle_element)
+    ).has_errors:
+        raise LibraryError()
+    resource.bundle.reset_to_minimal(bundle_element)
 
-        id_provider = IdProvider(resources_section)
-        if env.report_processor.report_list(
-            resource.bundle.validate_reset(
-                id_provider,
-                bundle_element,
-                container_options,
-                network_options,
-                port_map,
-                storage_map,
-                meta_attributes,
-                force_options,
-            )
-        ).has_errors:
-            raise LibraryError()
-
-        resource.bundle.update(
+    id_provider = IdProvider(resources_section)
+    if env.report_processor.report_list(
+        resource.bundle.validate_reset(
             id_provider,
             bundle_element,
             container_options,
             network_options,
-            port_map_add=port_map,
-            port_map_remove=[],
-            storage_map_add=storage_map,
-            storage_map_remove=[],
-            meta_attributes=meta_attributes,
+            port_map,
+            storage_map,
+            meta_attributes,
+            force_options,
         )
+    ).has_errors:
+        raise LibraryError()
 
-        if ensure_disabled:
-            resource.common.disable(bundle_element, id_provider)
+    resource.bundle.update(
+        id_provider,
+        bundle_element,
+        container_options,
+        network_options,
+        port_map_add=port_map,
+        port_map_remove=[],
+        storage_map_add=storage_map,
+        storage_map_remove=[],
+        meta_attributes=meta_attributes,
+    )
+
+    if ensure_disabled:
+        resource.common.disable(bundle_element, id_provider)
+
+    env.push_cib()
 
 
 def bundle_update(  # noqa: PLR0913
-    env,
-    bundle_id,
+    env: LibraryEnvironment,
+    bundle_id: str,
     *,
-    container_options=None,
-    network_options=None,
-    port_map_add=None,
-    port_map_remove=None,
-    storage_map_add=None,
-    storage_map_remove=None,
-    meta_attributes=None,
-    force_options=False,
-    wait=False,
-):
+    container_options: Mapping[str, str] | None = None,
+    network_options: Mapping[str, str] | None = None,
+    port_map_add: Sequence[Mapping[str, str]] | None = None,
+    port_map_remove: StringSequence | None = None,
+    storage_map_add: Sequence[Mapping[str, str]] | None = None,
+    storage_map_remove: StringSequence | None = None,
+    meta_attributes: Mapping[str, str] | None = None,
+    force_options: bool = False,
+) -> None:
     """
     Modify an existing bundle (does not touch encapsulated resources)
 
-    LibraryEnvironment env -- provides communication with externals
-    string bundle_id -- id of the bundle to modify
-    dict container_options -- container options to modify
-    dict network_options -- network options to modify
-    list of dict port_map_add -- list of port mapping options to add
-    list of string port_map_remove -- list of port mapping ids to remove
-    list of dict storage_map_add -- list of storage mapping options to add
-    list of string storage_map_remove -- list of storage mapping ids to remove
-    dict meta_attributes -- meta attributes to update
-    bool force_options -- return warnings instead of forceable errors
-    mixed wait -- False: no wait, None: wait default timeout, int: wait timeout
+    bundle_id -- id of the bundle to modify
+    container_options -- container options to modify
+    network_options -- network options to modify
+    port_map_add -- list of port mapping options to add
+    port_map_remove -- list of port mapping ids to remove
+    storage_map_add -- list of storage mapping options to add
+    storage_map_remove -- list of storage mapping ids to remove
+    meta_attributes -- meta attributes to update
+    force_options -- return warnings instead of forceable errors
     """
-    if wait is not False:
-        # deprecated in the first version of 0.12
-        env.report_processor.report(
-            reports.ReportItem.deprecation(
-                reports.messages.ResourceWaitDeprecated()
-            )
-        )
-
     container_options = container_options or {}
     network_options = network_options or {}
     port_map_add = port_map_add or []
@@ -1184,27 +1127,16 @@ def bundle_update(  # noqa: PLR0913
     #   if container_type == "podman" then required_version = '3.2.0'
     # Since bundle_update command doesn't change container type, there is no
     # need to check and upgrade CIB schema version.
-    with resource_environment(env, wait, [bundle_id]) as resources_section:
-        # no need to run validations related to remote and guest nodes as those
-        # nodes can only be created from primitive resources
-        id_provider = IdProvider(resources_section)
-        bundle_element = _find_bundle(resources_section, bundle_id)
-        if env.report_processor.report_list(
-            resource.bundle.validate_update(
-                id_provider,
-                bundle_element,
-                container_options,
-                network_options,
-                port_map_add,
-                port_map_remove,
-                storage_map_add,
-                storage_map_remove,
-                meta_attributes,
-                force_options,
-            )
-        ).has_errors:
-            raise LibraryError()
-        resource.bundle.update(
+    resources_section = get_resources(env.get_cib())
+    id_provider = IdProvider(resources_section)
+
+    # no need to run validations related to remote and guest nodes as those
+    # nodes can only be created from primitive resources
+    bundle_element = _find_bundle_elem(
+        resources_section, bundle_id, env.report_processor
+    )
+    if env.report_processor.report_list(
+        resource.bundle.validate_update(
             id_provider,
             bundle_element,
             container_options,
@@ -1214,7 +1146,23 @@ def bundle_update(  # noqa: PLR0913
             storage_map_add,
             storage_map_remove,
             meta_attributes,
+            force_options,
         )
+    ).has_errors:
+        raise LibraryError()
+    resource.bundle.update(
+        id_provider,
+        bundle_element,
+        container_options,
+        network_options,
+        port_map_add,
+        port_map_remove,
+        storage_map_add,
+        storage_map_remove,
+        meta_attributes,
+    )
+
+    env.push_cib()
 
 
 def _disable_get_element_ids(
@@ -2850,7 +2798,7 @@ def stop(
     for el in resource_elements:
         resources_to_stop.extend(resource.common.find_primitives(el))
         # we also need to disable bundle resources
-        if resource.common.is_bundle(el):
+        if resource.bundle.is_bundle(el):
             resources_to_stop.append(el)
 
     resource_ids = []

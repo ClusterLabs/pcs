@@ -14,7 +14,6 @@ from pcs_test.tier0.lib.commands.resource.bundle_common import (
     SetUpMixin,
     StorageMapMixin,
     UpgradeMixin,
-    WaitMixin,
 )
 
 
@@ -108,8 +107,4 @@ class CreateWithMeta(CreateCommandMixin, MetaMixin, TestCase):
 
 
 class CreateWithAllOptions(CreateCommandMixin, AllOptionsMixin, TestCase):
-    container_type = "docker"
-
-
-class Wait(CreateCommandMixin, WaitMixin, TestCase):
     container_type = "docker"

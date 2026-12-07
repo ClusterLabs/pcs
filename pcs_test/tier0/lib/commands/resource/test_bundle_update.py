@@ -1,28 +1,16 @@
 from functools import partial
-from textwrap import dedent
-from unittest import TestCase, mock
+from unittest import TestCase
 
-from pcs import settings
 from pcs.common import reports
 from pcs.common.reports import ReportItemSeverity as severities
 from pcs.common.reports import codes as report_codes
 from pcs.lib.commands import resource
-from pcs.lib.errors import LibraryError
 
 from pcs_test.tools import fixture
 from pcs_test.tools.command_env import get_env_tools
 from pcs_test.tools.misc import ParametrizedTestMetaClass
-from pcs_test.tools.misc import get_test_resource as rc
-
-TIMEOUT = 10
 
 get_env_tools = partial(get_env_tools, base_cib_filename="cib-empty.xml")
-
-
-def simple_bundle_update(env, wait=TIMEOUT):
-    return resource.bundle_update(
-        env, "B1", container_options={"image": "new:image"}, wait=wait
-    )
 
 
 def fixture_resources_minimal(container_type="docker"):
@@ -42,21 +30,18 @@ class Basics(TestCase):
     def test_nonexisting_id(self):
         self.config.runner.cib.load()
         self.env_assist.assert_raise_library_error(
-            lambda: resource.bundle_update(self.env_assist.get_env(), "B1"),
+            lambda: resource.bundle_update(self.env_assist.get_env(), "B1")
+        )
+        self.env_assist.assert_reports(
             [
-                (
-                    severities.ERROR,
+                fixture.error(
                     report_codes.ID_NOT_FOUND,
-                    {
-                        "id": "B1",
-                        "expected_types": ["bundle"],
-                        "context_type": "resources",
-                        "context_id": "",
-                    },
-                    None,
-                ),
-            ],
-            expected_in_processor=False,
+                    id="B1",
+                    expected_types=["bundle"],
+                    context_type="",
+                    context_id="",
+                )
+            ]
         )
 
     def test_not_bundle_id(self):
@@ -68,20 +53,17 @@ class Basics(TestCase):
             """
         )
         self.env_assist.assert_raise_library_error(
-            lambda: resource.bundle_update(self.env_assist.get_env(), "B1"),
+            lambda: resource.bundle_update(self.env_assist.get_env(), "B1")
+        )
+        self.env_assist.assert_reports(
             [
-                (
-                    severities.ERROR,
+                fixture.error(
                     report_codes.ID_BELONGS_TO_UNEXPECTED_TYPE,
-                    {
-                        "id": "B1",
-                        "expected_types": ["bundle"],
-                        "current_type": "primitive",
-                    },
-                    None,
-                ),
-            ],
-            expected_in_processor=False,
+                    id="B1",
+                    expected_types=["bundle"],
+                    current_type="primitive",
+                )
+            ]
         )
 
     def test_no_updates(self):
@@ -1241,132 +1223,6 @@ class Meta(TestCase):
                     reports.codes.META_ATTRS_NOT_VALIDATED_UNSUPPORTED_TYPE,
                     meta_type_list=["bundle"],
                 ),
-            ]
-        )
-
-
-class Wait(TestCase):
-    fixture_status_running = """
-        <resources>
-            <bundle id="B1" managed="true" image="new:image">
-                <replica id="0">
-                    <resource id="B1-docker-0" managed="true" role="Started">
-                        <node name="node1" id="1" cached="false"/>
-                    </resource>
-                </replica>
-                <replica id="1">
-                    <resource id="B1-docker-1" managed="true" role="Started">
-                        <node name="node2" id="2" cached="false"/>
-                    </resource>
-                </replica>
-            </bundle>
-        </resources>
-    """
-
-    fixture_status_not_running = """
-        <resources>
-            <bundle id="B1" managed="true" image="new:image">
-                <replica id="0">
-                    <resource id="B1-docker-0" managed="true" role="Stopped" />
-                </replica>
-                <replica id="1">
-                    <resource id="B1-docker-1" managed="true" role="Stopped" />
-                </replica>
-            </bundle>
-        </resources>
-    """
-
-    fixture_cib_pre = """
-        <resources>
-            <bundle id="B1">
-                <docker image="pcs:test" />
-            </bundle>
-        </resources>
-    """
-
-    fixture_resources_bundle_simple = """
-        <resources>
-            <bundle id="B1">
-                <docker image="new:image" />
-            </bundle>
-        </resources>
-    """
-
-    def setUp(self):
-        self.env_assist, self.config = get_env_tools(test_case=self)
-        (
-            self.config.runner.cib.load(
-                resources=self.fixture_cib_pre
-            ).env.push_cib(
-                resources=self.fixture_resources_bundle_simple, wait=TIMEOUT
-            )
-        )
-
-    def test_wait_fail(self):
-        wait_error_message = dedent(
-            """\
-            Pending actions:
-                    Action 12: B1-node2-stop on node2
-            Error performing operation: Timer expired
-            """
-        ).strip()
-        self.config.env.push_cib(
-            resources=self.fixture_resources_bundle_simple,
-            wait=TIMEOUT,
-            exception=LibraryError(
-                reports.item.ReportItem.error(
-                    reports.messages.WaitForIdleTimedOut(wait_error_message)
-                )
-            ),
-            instead="env.push_cib",
-        )
-
-        self.env_assist.assert_raise_library_error(
-            lambda: simple_bundle_update(self.env_assist.get_env()),
-            [fixture.report_wait_for_idle_timed_out(wait_error_message)],
-            expected_in_processor=False,
-        )
-        self.env_assist.assert_reports(
-            [fixture.deprecation(reports.codes.RESOURCE_WAIT_DEPRECATED)]
-        )
-
-    @mock.patch.object(
-        settings,
-        "pacemaker_api_result_schema",
-        rc("pcmk_rng/api/api-result.rng"),
-    )
-    def test_wait_ok_running(self):
-        (
-            self.config.runner.pcmk.load_state(
-                resources=self.fixture_status_running
-            )
-        )
-        simple_bundle_update(self.env_assist.get_env())
-        self.env_assist.assert_reports(
-            [
-                fixture.report_resource_running(
-                    "B1", {"Started": ["node1", "node2"]}
-                ),
-                fixture.deprecation(reports.codes.RESOURCE_WAIT_DEPRECATED),
-            ]
-        )
-
-    @mock.patch.object(
-        settings,
-        "pacemaker_api_result_schema",
-        rc("pcmk_rng/api/api-result.rng"),
-    )
-    def test_wait_ok_not_running(self):
-        (
-            self.config.runner.pcmk.load_state(
-                resources=self.fixture_status_not_running
-            )
-        )
-        simple_bundle_update(self.env_assist.get_env())
-        self.env_assist.assert_reports(
-            [
-                fixture.report_resource_not_running("B1", severities.INFO),
-                fixture.deprecation(reports.codes.RESOURCE_WAIT_DEPRECATED),
             ]
         )
 

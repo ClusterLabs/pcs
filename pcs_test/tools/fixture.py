@@ -397,16 +397,6 @@ def report_unexpected_element(element_id, element_type, expected_types):
     )
 
 
-def report_not_for_bundles(element_id):
-    return report_unexpected_element(
-        element_id, "bundle", ["clone", "master", "group", "primitive"]
-    )
-
-
-def report_wait_for_idle_timed_out(reason):
-    return error(reports.codes.WAIT_FOR_IDLE_TIMED_OUT, reason=reason.strip())
-
-
 def check_sbd_comm_success_fixture(node, watchdog, device_list):
     return dict(
         label=node,

@@ -2952,10 +2952,15 @@ def resource_bundle_create_cmd(
     Options:
       * --force - allow unknown options
       * --disabled - create as a stopped bundle
-      * --wait
+      * --wait - wait for the cluster to settle
       * -f - CIB file
     """
     modifiers.ensure_only_supported("--force", "--disabled", "--wait", "-f")
+    modifiers.ensure_not_mutually_exclusive("-f", "--wait")
+    # deprecated in the first version of 0.12
+    wait_timeout = get_wait_timeout_deprecated(
+        lib.env.report_processor, modifiers
+    )
     if not argv:
         raise CmdLineInputError()
 
@@ -2971,8 +2976,10 @@ def resource_bundle_create_cmd(
         meta_attributes=parts.meta_attrs,
         force_options=modifiers.get("--force"),
         ensure_disabled=modifiers.get("--disabled"),
-        wait=modifiers.get("--wait"),
     )
+
+    if wait_timeout >= 0:
+        lib.cluster.wait_for_pcmk_idle(wait_timeout)
 
 
 def resource_bundle_reset_cmd(
@@ -2982,10 +2989,15 @@ def resource_bundle_reset_cmd(
     Options:
       * --force - allow unknown options
       * --disabled - create as a stopped bundle
-      * --wait
+      * --wait - wait for the cluster to settle
       * -f - CIB file
     """
     modifiers.ensure_only_supported("--force", "--disabled", "--wait", "-f")
+    modifiers.ensure_not_mutually_exclusive("-f", "--wait")
+    # deprecated in the first version of 0.12
+    wait_timeout = get_wait_timeout_deprecated(
+        lib.env.report_processor, modifiers
+    )
     if not argv:
         raise CmdLineInputError()
 
@@ -3000,8 +3012,10 @@ def resource_bundle_reset_cmd(
         meta_attributes=parts.meta_attrs,
         force_options=modifiers.get("--force"),
         ensure_disabled=modifiers.get("--disabled"),
-        wait=modifiers.get("--wait"),
     )
+
+    if wait_timeout >= 0:
+        lib.cluster.wait_for_pcmk_idle(wait_timeout)
 
 
 def resource_bundle_update_cmd(
@@ -3010,10 +3024,15 @@ def resource_bundle_update_cmd(
     """
     Options:
       * --force - allow unknown options
-      * --wait
+      * --wait - wait for the cluster to settle
       * -f - CIB file
     """
     modifiers.ensure_only_supported("--force", "--wait", "-f")
+    modifiers.ensure_not_mutually_exclusive("-f", "--wait")
+    # deprecated in the first version of 0.12
+    wait_timeout = get_wait_timeout_deprecated(
+        lib.env.report_processor, modifiers
+    )
     if not argv:
         raise CmdLineInputError()
 
@@ -3029,5 +3048,7 @@ def resource_bundle_update_cmd(
         storage_map_remove=parts.storage_map_remove,
         meta_attributes=parts.meta_attrs,
         force_options=modifiers.get("--force"),
-        wait=modifiers.get("--wait"),
     )
+
+    if wait_timeout >= 0:
+        lib.cluster.wait_for_pcmk_idle(wait_timeout)

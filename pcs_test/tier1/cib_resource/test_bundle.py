@@ -447,7 +447,7 @@ class BundleUpdate(BundleCreateCommon):
         self.fixture_bundle("B")
         self.assert_pcs_fail_regardless_of_force(
             "resource bundle update B1 container image=test".split(),
-            "Error: bundle 'B1' does not exist\n",
+            "Error: bundle 'B1' does not exist\n" + ERRORS_HAVE_OCCURRED,
         )
 
     def test_success_delete(self):

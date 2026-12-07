@@ -1,30 +1,15 @@
+from dataclasses import replace
 from unittest import TestCase
 
-from pcs.common import reports
-from pcs.lib.errors import LibraryError
-
+from pcs_test.tier0.cli.wait_mixin import WaitMixin
 from pcs_test.tools import cli_test_framework as ctf
 from pcs_test.tools.fixture_cli import FIXTURE_FUTURE_OPTION_DEPRECATION_WARNING
 
-ERRORS_HAVE_OCCURRED = (
-    "Error: Errors have occurred, therefore pcs is unable to continue\n"
-)
-DEPRECATED_WAIT = (
-    "Deprecation Warning: Using '--wait' is deprecated. Instead, use the "
-    "'pcs status wait' command to wait for the cluster to settle into stable "
-    "state. Use the 'pcs status query resource' commands to verify that the "
-    "resource is in the expected state after the wait.\n"
-)
-ERROR_TIMEOUT = """\
-Error: waiting timeout
-
-timeout
-"""
 SYNTAX_CHANGED_HINT = (
     "Hint: Syntax has changed from previous version. "
     "See 'man pcs' -> Changes in pcs-1.0.\n"
 )
-CREATE_SETTINGS = dict(
+_CREATE_SETTINGS = dict(
     allow_absent_agent=False,
     allow_invalid_operation=False,
     allow_invalid_instance_attributes=False,
@@ -35,152 +20,53 @@ CREATE_SETTINGS = dict(
 )
 
 
-class ResourceCreateWaitMixin:
-    create_call_kwargs = dict(**CREATE_SETTINGS)
-    wait_call_cmd = "cluster.wait_for_pcmk_idle"
-
-    def test_success_no_wait(self):
-        ctf.run(
-            self.cli_cmd,
-            ctf.LibCallSpec(
-                self.create_call_cmd,
-                self.create_call_args,
-                self.create_call_kwargs,
-            ),
-        )
-
-    def test_success_with_wait(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            [
-                ctf.LibCallSpec(
-                    self.create_call_cmd,
-                    self.create_call_args,
-                    self.create_call_kwargs,
-                ),
-                ctf.LibCallSpec(self.wait_call_cmd, (0,)),
-            ],
-            stderr=DEPRECATED_WAIT,
-        )
-
-    def test_error_does_not_continue_with_wait(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            ctf.LibCallSpec(
-                self.create_call_cmd,
-                self.create_call_args,
-                self.create_call_kwargs,
-                raises=LibraryError(),
-            ),
-            exit_code=1,
-            stderr=DEPRECATED_WAIT + ERRORS_HAVE_OCCURRED,
-        )
-
-    def test_waiting_timeout_in_reports(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            [
-                ctf.LibCallSpec(
-                    self.create_call_cmd,
-                    self.create_call_args,
-                    self.create_call_kwargs,
-                ),
-                ctf.LibCallSpec(
-                    self.wait_call_cmd,
-                    (0,),
-                    raises=LibraryError(),
-                    reports=[
-                        reports.ReportItem.error(
-                            reports.messages.WaitForIdleTimedOut("timeout")
-                        )
-                    ],
-                ),
-            ],
-            exit_code=2,
-            stderr=DEPRECATED_WAIT + ERROR_TIMEOUT + ERRORS_HAVE_OCCURRED,
-        )
-
-    def test_waiting_timeout_in_exception(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            [
-                ctf.LibCallSpec(
-                    self.create_call_cmd,
-                    self.create_call_args,
-                    self.create_call_kwargs,
-                ),
-                ctf.LibCallSpec(
-                    self.wait_call_cmd,
-                    (0,),
-                    raises=LibraryError(
-                        reports.ReportItem.error(
-                            reports.messages.WaitForIdleTimedOut("timeout")
-                        )
-                    ),
-                ),
-            ],
-            exit_code=2,
-            stderr=DEPRECATED_WAIT + ERROR_TIMEOUT,
-        )
-
-    def test_waiting_error(self):
-        ctf.run(
-            self.cli_cmd + " --wait",
-            [
-                ctf.LibCallSpec(
-                    self.create_call_cmd,
-                    self.create_call_args,
-                    self.create_call_kwargs,
-                ),
-                ctf.LibCallSpec(
-                    self.wait_call_cmd, (0,), raises=LibraryError()
-                ),
-            ],
-            exit_code=1,
-            stderr=DEPRECATED_WAIT + ERRORS_HAVE_OCCURRED,
-        )
-
-
-class ResourceCreateWaitPrimitive(ResourceCreateWaitMixin, TestCase):
+class ResourceCreateWaitPrimitive(WaitMixin, TestCase):
     cli_cmd = "resource create R dummy"
-    create_call_cmd = "resource.create"
-    create_call_args = ("R", "dummy", [], {}, {})
+    lib_call = ctf.LibCallSpec(
+        "resource.create", ("R", "dummy", [], {}, {}), _CREATE_SETTINGS
+    )
 
 
-class ResourceCreateWaitClone(ResourceCreateWaitMixin, TestCase):
+class ResourceCreateWaitClone(WaitMixin, TestCase):
     cli_cmd = "resource create R dummy clone"
-    create_call_cmd = "resource.create_as_clone"
-    create_call_args = ("R", "dummy", [], {}, {}, {})
-    create_call_kwargs = dict(
-        **ResourceCreateWaitMixin.create_call_kwargs,
-        clone_id=None,
-        allow_incompatible_clone_meta_attributes=False,
+    lib_call = ctf.LibCallSpec(
+        "resource.create_as_clone",
+        ("R", "dummy", [], {}, {}, {}),
+        dict(
+            **_CREATE_SETTINGS,
+            clone_id=None,
+            allow_incompatible_clone_meta_attributes=False,
+        ),
     )
 
 
 class ResourceCreateWaitPromotable(ResourceCreateWaitClone):
     cli_cmd = "resource create R dummy promotable"
-    create_call_args = ("R", "dummy", [], {}, {}, dict(promotable="true"))
-
-
-class ResourceCreateWaitGroup(ResourceCreateWaitMixin, TestCase):
-    cli_cmd = "resource create R dummy group G"
-    create_call_cmd = "resource.create_in_group"
-    create_call_args = ("R", "dummy", "G", [], {}, {})
-    create_call_kwargs = dict(
-        **ResourceCreateWaitMixin.create_call_kwargs,
-        adjacent_resource_id=None,
-        put_after_adjacent=False,
+    lib_call = replace(
+        ResourceCreateWaitClone.lib_call,
+        args=("R", "dummy", [], {}, {}, dict(promotable="true")),
     )
 
 
-class ResourceCreateWaitIntoBundle(ResourceCreateWaitMixin, TestCase):
+class ResourceCreateWaitGroup(WaitMixin, TestCase):
+    cli_cmd = "resource create R dummy group G"
+    lib_call = ctf.LibCallSpec(
+        "resource.create_in_group",
+        ("R", "dummy", "G", [], {}, {}),
+        dict(
+            **_CREATE_SETTINGS,
+            adjacent_resource_id=None,
+            put_after_adjacent=False,
+        ),
+    )
+
+
+class ResourceCreateWaitIntoBundle(WaitMixin, TestCase):
     cli_cmd = "resource create R dummy bundle B"
-    create_call_cmd = "resource.create_into_bundle"
-    create_call_args = ("R", "dummy", [], {}, {}, "B")
-    create_call_kwargs = dict(
-        **ResourceCreateWaitMixin.create_call_kwargs,
-        allow_not_accessible_resource=False,
+    lib_call = ctf.LibCallSpec(
+        "resource.create_into_bundle",
+        ("R", "dummy", [], {}, {}, "B"),
+        dict(**_CREATE_SETTINGS, allow_not_accessible_resource=False),
     )
 
 
@@ -220,7 +106,7 @@ class ResourceCreateInGroup(TestCase):
     @staticmethod
     def _create_call_kwargs(adjacent_resource_id, put_after_adjacent):
         return dict(
-            **CREATE_SETTINGS,
+            **_CREATE_SETTINGS,
             adjacent_resource_id=adjacent_resource_id,
             put_after_adjacent=put_after_adjacent,
         )
