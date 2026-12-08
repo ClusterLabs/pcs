@@ -11,6 +11,16 @@ workflow:
 
 variables:
   # override these by CI variables if needed
+  PLAN_SET:
+    description: Set of tmt plans to run, based on how test dependencies are
+      provided. "system" runs plans from tmt/plans/system in the tf_tests
+      jobs, "bundled" runs plans from tmt/plans/bundled in the
+      tf_tests_bundled jobs, "all" runs both sets of plans.
+    value: system
+    options:
+      - system
+      - bundled
+      - all
   ENABLE_FIPS:
     description: Enable FIPS mode in testing farm. Set to empty to disable FIPS
     value: --insert --order 0 --how feature --fips enabled
@@ -19,11 +29,11 @@ variables:
       - ""
   PLAN_FILTER:
     description: Predefined plan filters for testing farm. Default is empty
-      which means run all plans.
+      which means run all plans of the selected plan set (see PLAN_SET).
     value: ""
     options:
       - ""
-      - "name:.*linters"
+      - "name:.*linters.*"
       - "name:.*tier0"
       - "name:.*tier1"
       - 'name:.*linters\|.*tier0'
@@ -113,8 +123,14 @@ variables:
     done
   - exit $EXIT_CODE
 
-tf_tests:
-  extends: .parallel
+# Shared configuration of jobs running tmt plans via testing-farm. Each job
+# runs one set of tmt plans (see PLAN_SET and TMT_PLAN): tf_tests runs plans
+# from tmt/plans/system, tf_tests_bundled runs plans from tmt/plans/bundled.
+# Plans of different sets must not run in the same job: they produce
+# artifacts (rpm packages, dist tarballs, logs) with identical file names
+# but different content, one set would overwrite the other in the job
+# artifacts.
+.tf_tests:
   image: $SHARED_RUNNER_CONTAINER_IMAGE
   script:
     - testing-farm request
@@ -124,6 +140,7 @@ tf_tests:
       --compose $TF_COMPOSE
       --context distro=$TMT_DISTRO
       --environment COMPOSE_NAME=$COMPOSE_NAME
+      --plan "$TMT_PLAN"
       --plan-filter "$TFCLI_PLAN_FILTER"
       --test-filter "$TFCLI_TEST_FILTER"
       --tmt-prepare "$TFCLI_TMT_PREPARE"
@@ -147,3 +164,34 @@ tf_tests:
       - rpms
       - dist
       - var/log/pcsd
+
+# Run tests with dependencies installed from system packages.
+# Other pipelines download artifacts of this job by its name, keep the job
+# name (and artifact file names) unchanged.
+tf_tests:
+  extends:
+    - .parallel
+    - .tf_tests
+  variables:
+    # name (regex) of tmt plans to run, passed to testing-farm --plan
+    TMT_PLAN: ^/tmt/plans/system/
+  rules:
+    # do not run when only the bundled plan set is selected
+    - if: $PLAN_SET == "bundled"
+      when: never
+    - !reference [.parallel, rules]
+
+# Run tests with dependencies bundled from upstream sources.
+tf_tests_bundled:
+  extends:
+    - .parallel
+    - .tf_tests
+  variables:
+    # name (regex) of tmt plans to run, passed to testing-farm --plan
+    TMT_PLAN: ^/tmt/plans/bundled/
+  rules:
+    # run only when the bundled plan set is selected, alone or together
+    # with the system one
+    - if: $PLAN_SET != "bundled" && $PLAN_SET != "all"
+      when: never
+    - !reference [.parallel, rules]
