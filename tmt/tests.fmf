@@ -5,11 +5,15 @@ path: /
 /autotools:
   summary: Build pcs to run tests
   tag: [autotools, lint, python, ruby, tier0]
+  # Build pcs in parallel: the make default target runs three independent
+  # dependency chains (embedded python modules, ruby gems, development tools)
+  # serially. --output-sync=target keeps the interleaved output of the
+  # parallel recipes grouped per target in the logs.
   test: |
     pwd &&
     ./autogen.sh &&
     ./configure $CONFIGURE_OPTIONS &&
-    make
+    make --output-sync=target -j$(nproc)
 /ruff_lint:
   summary: Run ruff linter
   tag: [lint]
@@ -57,10 +61,11 @@ path: /
 /autotools_rpmbuild:
   summary: Configure pcs to run rpm_build, tier1 and smoke tests
   tag: [autotools_rpmbuild, rpm_build, smoke, tier1]
+  # build pcs in parallel, see the comment in /autotools
   test: |
     ./autogen.sh &&
     ./configure $CONFIGURE_OPTIONS_RPM_BUILD &&
-    make
+    make --output-sync=target -j$(nproc)
 
 /rpm_build:
   summary: Run make rpm to build a pcs package

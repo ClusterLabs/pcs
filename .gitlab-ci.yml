@@ -76,13 +76,18 @@ variables:
     value: $TEST_FILTER
   # PCS_PYPI_REGISTRY and PCS_RUBYGEMS_REGISTRY are expected to be defined in
   # the project CI/CD variables. They are not defined here because a variable
-  # shown in the "Run pipeline" form overrides a project CI/CD variable of the
-  # same name.
+  # shown in the "Run pipeline" form overrides a project CI/CD variable of
+  # the same name.
   # The registries default to empty, which means the tests run against the
   # upstream pypi.org and rubygems.org. The other option is the internal
   # registry, passed as a reference to the PCS_* CI/CD variables. To run the
   # tests against any other registry, trigger the pipeline with the
   # ci.variable git push option or via the pipelines API.
+  # The jobs variables below have no description on purpose: a variable
+  # without a description is not shown in the "Run pipeline" form. Override
+  # them for a single pipeline e.g. by
+  # 'git push -o ci.variable="TFCLI_ENV_PY_BUNDLE_JOBS=1"'. The values are
+  # clamped to the number of processors by make, see Makefile.am.
   TFCLI_ENV_PYPI_REGISTRY:
     description: URL of a python package index to be used by pip instead of
       the default one. Default is empty, which means the default index
@@ -103,6 +108,11 @@ variables:
     options:
       - ""
       - $PCS_RUBYGEMS_REGISTRY
+  # number of embedded python modules pip installs in parallel when building pcs
+  TFCLI_ENV_PY_BUNDLE_JOBS: "4"
+  # number of gems bundler installs in parallel when building pcs, keep low when
+  # downloading from rubygems.org directly, see BUNDLE_JOBS in Makefile.am
+  TFCLI_ENV_RUBYGEMS_BUNDLE_JOBS: "2"
   TFCLI_TMT_PREPARE: $ENABLE_FIPS
   # Test an arbitrary one-off compose that is not in the matrices of the
   # tf_tests and tf_tests_bundled jobs with the tf_tests_custom and
@@ -277,6 +287,8 @@ variables:
       --environment COMPOSE_NAME=$COMPOSE_NAME
       ${TFCLI_ENV_PYPI_REGISTRY:+--environment PIP_INDEX_URL=$TFCLI_ENV_PYPI_REGISTRY}
       ${TFCLI_ENV_RUBYGEMS_REGISTRY:+--environment BUNDLE_MIRROR__ALL=$TFCLI_ENV_RUBYGEMS_REGISTRY}
+      ${TFCLI_ENV_RUBYGEMS_BUNDLE_JOBS:+--environment BUNDLE_JOBS=$TFCLI_ENV_RUBYGEMS_BUNDLE_JOBS}
+      ${TFCLI_ENV_PY_BUNDLE_JOBS:+--environment PY_BUNDLE_JOBS=$TFCLI_ENV_PY_BUNDLE_JOBS}
       --plan "$TMT_PLAN"
       --plan-filter "$TFCLI_PLAN_FILTER"
       --test-filter "$TFCLI_TEST_FILTER"
