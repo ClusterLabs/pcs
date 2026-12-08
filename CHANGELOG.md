@@ -1,6 +1,6 @@
 # Change Log
 
-## [Unreleased]
+## [0.12.4] - 2026-12-08
 
 ### Fixed
 - Command `pcs stonith update-scsi-devices` no longer triggers unnecessary
