@@ -45,6 +45,13 @@ SPEC			= rpm/$(PACKAGE_NAME).spec
 # line, e.g. make rpm/pcs.spec SPEC_CONFIGURE_BUNDLE_OPTIONS="--enable-local-build"
 SPEC_CONFIGURE_BUNDLE_OPTIONS ?= --enable-local-build --enable-individual-bundling --enable-use-local-cache-only
 
+# Number of gems bundler installs in parallel. Overridable on the make
+# command line or by the BUNDLE_JOBS environment variable. Keep the default
+# low: parallel gem downloads from many CI machines at once can overload
+# rubygems.org (see commit 4c6348be7). Higher values are fine when gems are
+# downloaded from a mirror.
+BUNDLE_JOBS ?= 1
+
 TARFILES		= $(PACKAGE_NAME)-$(VERSION).tar.bz2 \
 			  $(PACKAGE_NAME)-$(VERSION).tar.gz \
 			  $(PACKAGE_NAME)-$(VERSION).tar.xz
@@ -177,7 +184,7 @@ else
 endif
 	echo 'BUNDLE_TIMEOUT: 30' >> .bundle/config
 	echo 'BUNDLE_RETRY: 30' >> .bundle/config
-	echo 'BUNDLE_JOBS: 1' >> .bundle/config
+	echo 'BUNDLE_JOBS: "$(BUNDLE_JOBS)"' >> .bundle/config
 	echo 'BUNDLE_FORCE_RUBY_PLATFORM: "true"' >> .bundle/config
 if INDIVIDUAL_BUNDLING
 # Individual bundling reuses system gems and bundles only the missing ones,
