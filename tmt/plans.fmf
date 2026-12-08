@@ -16,6 +16,11 @@ discover:
 #   https://pypi.org/simple
 # BUNDLE_MIRROR__ALL - mirror for all ruby gem sources used by bundler,
 #   must not be set to an empty value, the default is https://rubygems.org/
+# Number of parallel installs when building pcs: BUNDLE_JOBS - number of
+# gems bundler installs in parallel, PY_BUNDLE_JOBS - number of embedded
+# python modules pip installs in parallel. The defaults (1, keeping the
+# builds serial) are set in Makefile.am. Override by e.g. 'tmt run -e
+# BUNDLE_JOBS=4'. In CI they are set to 4 and 2, see .gitlab-ci.yml.
 
 # https://tmt.readthedocs.io/en/stable/spec/plans.html#prepare
 prepare:
