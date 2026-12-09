@@ -72,6 +72,13 @@ pipinstallopts = --force-reinstall --no-warn-script-location
 #   presence is checked by configure.
 pipinstallopts_no_isolation = --no-build-isolation
 
+# Number of embedded python modules pip installs in parallel. Overridable on
+# the make command line or by the PY_BUNDLE_JOBS environment variable. Values
+# below 1 and invalid values are treated as 1. Keep the default serial:
+# building embedded modules (cryptography, lxml, pycurl) is memory hungry,
+# several of them built at once may not fit into small machines.
+PY_BUNDLE_JOBS ?= 1
+
 # dependency management
 
 # 1 - sources directory - with python package sources
@@ -80,12 +87,50 @@ pipinstallopts_no_isolation = --no-build-isolation
 # 3 - options for pip install
 # switched to pip installation since setup.py installation is deprecated
 # --no-binary - disallows downloading wheels
+# --no-deps - dependencies of the modules are not installed; all of them
+#   (including dependencies of bundled dependencies, e.g. cffi and pycparser
+#   for cryptography) are listed in rpm/requirements.txt and installed one by
+#   one. This makes the bundle contents exactly the declared list of modules
+#   and keeps the local build consistent with the rpm build: without
+#   --no-deps, pip could resolve a dependency at install time to a different
+#   version from the index than the sdist downloaded for the rpm. It also
+#   makes it possible to install the modules in parallel (see
+#   build_python_bundles) without concurrent pip processes writing the same
+#   files.
 # || exit 1 - avoids masking failures in bash for loops
 define build_python_bundle
 	cd $(1) && \
 	PYTHONPATH=$(2)/packages/ \
 	LC_ALL=C.utf8 \
-	${PIP} ${pipopts} install $(3) --no-binary :all: --target $(2)/packages . || exit 1
+	${PIP} ${pipopts} install $(3) --no-deps --no-binary :all: --target $(2)/packages . || exit 1
+endef
+
+# 1 - sources directory - with python package sources
+# 2 - destination directory - python packages will be installed into the
+#     `packages` subdirectory of this destination directory
+# 3 - options for pip install
+# Install the python packages from the sources directory in parallel, at most
+# PY_BUNDLE_JOBS at a time. Requires the packages to be installed with
+# --no-deps, see build_python_bundle. Fails when any package fails to install.
+define build_python_bundles
+	max_jobs="$(PY_BUNDLE_JOBS)"; \
+	[ $$max_jobs -ge 1 ] 2>/dev/null || max_jobs=1; \
+	pids=""; \
+	for i in $(1)/*; do \
+		while [ $$(echo $$pids | wc -w) -ge $$max_jobs ]; do \
+			job=$${pids%% *}; \
+			pids="$${pids#$$job}"; \
+			pids="$${pids# }"; \
+			wait $$job || exit 1; \
+		done; \
+		$(call build_python_bundle,$$i,$(2),$(3)) & \
+		pids="$$pids$${pids:+ }$$!"; \
+	done; \
+	failed=0; \
+	for job in $$pids; do \
+		wait $$job || failed=1; \
+	done; \
+	test $$failed -eq 0
 endef
 
 PYAGENTX_URI="https://github.com/ondrejmular/pyagentx/archive/v${PYAGENTX_VERSION}.tar.gz"
@@ -126,16 +171,11 @@ stamps/install_python_embedded_mods_local: stamps/untar_python_src
 if LOCAL_BUILD
 if ENABLE_DOWNLOAD
 # lets pip download and install build dependencies of embedded python modules
-	for i in ${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src/*; do \
-		$(call build_python_bundle,$$i,/${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL),${pipinstallopts}); \
-	done;
+	$(call build_python_bundles,${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src,/${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL),${pipinstallopts})
 else
 # the local bundle is needed e.g. to run tests from the build tree
 # build dependencies are not downloaded, they must be present in the environment
-	for i in ${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src/*; do \
-		$(call build_python_bundle,$$i,/${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL),\
-			${pipinstallopts} ${pipinstallopts_no_isolation}); \
-	done;
+	$(call build_python_bundles,${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src,/${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL),${pipinstallopts} ${pipinstallopts_no_isolation})
 endif
 endif
 	touch $@
@@ -144,17 +184,11 @@ install_python_embedded_mods:
 if LOCAL_BUILD
 if ENABLE_DOWNLOAD
 # lets pip download and install build dependencies of embedded python modules
-	for i in ${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src/*; do \
-		$(call build_python_bundle,$$i,$(or ${DESTDIR}, /)/$(PCS_BUNDLED_DIR),\
-			${pipinstallopts}); \
-	done;
+	$(call build_python_bundles,${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src,$(or ${DESTDIR}, /)/$(PCS_BUNDLED_DIR),${pipinstallopts})
 else
 # ${pipinstallopts_no_isolation} - prevents pip from downloading and installing
 #   build dependencies of embedded python modules.
-	for i in ${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src/*; do \
-		$(call build_python_bundle,$$i,$(or ${DESTDIR}, /)/$(PCS_BUNDLED_DIR),\
-			${pipinstallopts} ${pipinstallopts_no_isolation}); \
-	done;
+	$(call build_python_bundles,${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src,$(or ${DESTDIR}, /)/$(PCS_BUNDLED_DIR),${pipinstallopts} ${pipinstallopts_no_isolation})
 endif
 endif
 
@@ -381,36 +415,6 @@ if DEV_TESTS
 	$(RUN_TYPOS) > typos_new
 	$(DIFF) typos_known typos_new
 endif
-
-# Report python modules installed in the bundle (e.g. runtime dependencies
-# pulled in by pip) which are not declared in rpm/requirements.txt and thus get
-# no rpm Source and bundled() Provides. Declare them with PCS_CHECK_PYMOD in
-# configure.ac. Exits with non-zero status if any is found, it is up to the
-# caller to treat that as an error or a warning. Not run by the build itself.
-# Override BUNDLED_PYTHON_PACKAGES_DIR to check an installed bundle, e.g.
-# make bundled_python_deps_check \
-#   BUNDLED_PYTHON_PACKAGES_DIR=$DESTDIR/usr/lib64/pcs/pcs_bundled/packages
-BUNDLED_PYTHON_PACKAGES_DIR ?= ${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/packages
-# normalize python package names the way pip does (PEP 503)
-NORMALIZE_PYNAME = tr 'A-Z' 'a-z' | sed -E -e 's/[-_.]+/-/g'
-.PHONY: bundled_python_deps_check
-bundled_python_deps_check:
-	@if ! test -d "$(BUNDLED_PYTHON_PACKAGES_DIR)"; then \
-		echo "Bundled python packages directory $(BUNDLED_PYTHON_PACKAGES_DIR) not found"; \
-		exit 1; \
-	fi; \
-	declared="`{ sed -E -e 's/[<>=!~;[ ].*//' ${abs_top_builddir}/rpm/requirements.txt 2>/dev/null; echo pyagentx; } \
-		| $(NORMALIZE_PYNAME) | $(SORT) -u`"; \
-	undeclared="`ls "$(BUNDLED_PYTHON_PACKAGES_DIR)" \
-		| sed -n -E -e 's/^(.*)-[^-]+\.dist-info$$/\1/p' \
-		| $(NORMALIZE_PYNAME) | $(SORT) -u \
-		| $(AWK) -v d="$$declared" 'BEGIN { n = split(d, a, "\n"); for (i = 1; i <= n; i++) known[a[i]] = 1 } !($$0 in known)'`"; \
-	if test -n "$$undeclared"; then \
-		echo "Python modules bundled but not declared in rpm/requirements.txt (add them with PCS_CHECK_PYMOD):"; \
-		echo "$$undeclared" | sed -e 's/^/  /'; \
-		exit 1; \
-	fi; \
-	echo "All bundled python modules are declared"
 
 .PHONY: typos_known
 typos_known:
