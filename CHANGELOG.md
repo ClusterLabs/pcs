@@ -1,6 +1,6 @@
 # Change Log
 
-## [Unreleased]
+## [0.11.13] - 2026-12-09
 
 ### Changed
 - Dependency on libffi-devel caused by rubygem ethon was removed. There is a new
