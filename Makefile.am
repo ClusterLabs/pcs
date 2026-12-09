@@ -277,6 +277,13 @@ endif
 
 stamps/download_rpm_ruby_deps: stamps/install_ruby_deps_local
 if ENABLE_DOWNLOAD
+if LOCAL_BUILD
+# Do not produce sources for rpm packages unless all gems resolved by
+# bundler from the system are pinned by PCS_CHECK_GEM: an unpinned gem
+# gets no rpm Source and no rpm Requires, so if a gem bundled in the rpm
+# depends on it, the rpm is broken at runtime. See bundled_ruby_deps_check.
+	$(MAKE) bundled_ruby_deps_check
+endif
 	cp ${PCSD_BUNDLED_CACHE_DIR}/*.gem rpm/ || true
 endif
 	touch $@
@@ -428,6 +435,51 @@ if DEV_TESTS
 	$(RUN_TYPOS) > typos_new
 	$(DIFF) typos_known typos_new
 endif
+
+# Report ruby gems which bundler resolved from the system (they are in
+# Gemfile.lock but not bundled) and which are not declared in the gem
+# requirements files (rpm/gem_requirements*.txt), i.e. gems not pinned to
+# their system versions by PCS_CHECK_GEM in configure.ac. Distro rubygem
+# packages require their own gem dependencies, so the rpm dependencies are
+# satisfied transitively and the rpm is not broken. However, an unpinned gem
+# is resolved by bundler to the newest available version: once a newer
+# version is released, bundler downloads and bundles it instead of reusing
+# the system gem (see the "Indirect PCSD dependencies" note in configure.ac,
+# which requires new transitive dependencies to be listed). Meanwhile the
+# spec generation would claim a wrong Provides: bundled(rubygem-...) for the
+# gem although it is not bundled. Declare the gem with PCS_CHECK_GEM in
+# configure.ac to pin it. Exits with non-zero status if any is found. Run
+# automatically when producing sources for rpm packages, see
+# stamps/download_rpm_ruby_deps; can also be run manually.
+# Override BUNDLED_RUBY_GEMS_DIR to check an installed bundle, e.g.
+# make bundled_ruby_deps_check \
+#   BUNDLED_RUBY_GEMS_DIR=$DESTDIR/usr/lib64/pcsd/vendor/bundle
+BUNDLED_RUBY_GEMS_DIR ?= ${abs_top_builddir}/$(PCSD_BUNDLED_DIR_ROOT_LOCAL)
+.PHONY: bundled_ruby_deps_check
+bundled_ruby_deps_check:
+	@if ! test -f Gemfile.lock; then \
+		echo "Gemfile.lock not found, the build has not resolved ruby gems yet"; \
+		exit 1; \
+	fi; \
+	if ! test -d "$(BUNDLED_RUBY_GEMS_DIR)/specifications"; then \
+		echo "Bundled ruby gems directory $(BUNDLED_RUBY_GEMS_DIR)/specifications not found"; \
+		exit 1; \
+	fi; \
+	known="`{ \
+		cat ${abs_top_builddir}/rpm/gem_requirements.txt \
+			${abs_top_builddir}/rpm/gem_requirements_default.txt 2>/dev/null; \
+		for i in "$(BUNDLED_RUBY_GEMS_DIR)"/specifications/*.gemspec; do \
+			test -e "$$i" || continue; \
+			basename "$$i" .gemspec | sed -e 's/\(.*\)-\(.*\)/\1/'; \
+		done; \
+	} | $(SORT) -u | tr '\n' ' '`"; \
+	undeclared="`$(AWK) -v known="$$known" 'BEGIN { n = split(known, a, " "); for (i = 1; i <= n; i++) known_gems[a[i]] = 1 } /^GEM$$/ { in_gem = 1; next } /^[A-Za-z]/ { in_gem = 0 } in_gem && /^  specs:/ { in_specs = 1; next } in_gem && in_specs && /^    [^ ]/ { line = $$0; sub(/^    /, "", line); name = line; sub(/ .*/, "", name); if (!(name in known_gems)) print name }' Gemfile.lock | $(SORT) -u`"; \
+	if test -n "$$undeclared"; then \
+		echo "Ruby gems used from the system but not pinned in configure.ac (add them with PCS_CHECK_GEM):"; \
+		echo "$$undeclared" | sed -e 's/^/  /'; \
+		exit 1; \
+	fi; \
+	echo "All ruby gems used from the system are pinned"
 
 .PHONY: typos_known
 typos_known:
