@@ -27,6 +27,18 @@ variables:
     options:
       - --insert --order 0 --how feature --fips enabled
       - ""
+  COMPOSES:
+    description: Comma-separated list of composes to run tests on, e.g.
+      "Rhel10CurrentRelease,FedoraCurrentRelease". A compose is selected
+      when its name matches the value as a case-sensitive substring, so e.g.
+      "Fedora" selects both Fedora composes. Possible composes are
+      Rhel10Next, Rhel10CurrentRelease, FedoraCurrentRelease and FedoraNext.
+      Empty means run all composes of each test job. Pipelines which do not
+      set this variable (e.g. triggered by a push) run the default composes
+      of each test job instead, see the variables of the tf_tests and
+      tf_tests_bundled jobs. A value which matches no compose name runs no
+      test jobs.
+    value: Rhel10Next,FedoraCurrentRelease
   PLAN_FILTER:
     description: Predefined plan filters for testing farm. Default is empty
       which means run all plans of the selected plan set (see PLAN_SET).
@@ -66,7 +78,7 @@ variables:
 
 
 # https://docs.gitlab.com/ci/yaml/#parallelmatrix
-# COPMOSE_NAME
+# COMPOSE_NAME
 #   * values must use only letters and numbers because they are used as part
 #     of rpm name
 #   * must be kept short because they are used in job names
@@ -81,21 +93,67 @@ variables:
 #     https://tmt.readthedocs.io/en/stable/spec/context.html
 #     https://fmf.readthedocs.io/en/latest/context.html
 #
-.parallel:
-  parallel:
-    matrix:
-      - COMPOSE_NAME:
-          - Rhel9Next
-          - Rhel9CurrentRelease
+# All composes the tf_tests and tf_tests_bundled jobs can run on. Both jobs
+# reference this list in their matrices; which composes a job runs by
+# default is decided by the job-level COMPOSES variable, see the jobs.
+# To add a compose: add it to this list, set its TF_COMPOSE and TMT_DISTRO
+# in the .composes rules, add a rule skipping it unless selected to
+# .composes_filter, list it in the description of the COMPOSES variable and
+# consider whether the default compose sets of the jobs should contain it.
+.all_compose_names: &all_compose_names
+  - Rhel10Next
+  - Rhel10CurrentRelease
+  - FedoraCurrentRelease
+  - FedoraNext
+
+# Set TF_COMPOSE and TMT_DISTRO for each COMPOSE_NAME used in the matrices
+# of the tf_tests and tf_tests_bundled jobs. Referenced from the jobs' rules.
+.composes:
   rules:
-    - if: $COMPOSE_NAME == "Rhel9Next"
+    - if: $COMPOSE_NAME == "Rhel10Next"
       variables:
-        TF_COMPOSE: RHEL-9.10.0-Nightly
-        TMT_DISTRO: rhel-9.10
-    - if: $COMPOSE_NAME == "Rhel9CurrentRelease"
+        TF_COMPOSE: RHEL-10.4-Nightly
+        TMT_DISTRO: rhel-10.4
+    - if: $COMPOSE_NAME == "Rhel10CurrentRelease"
       variables:
-        TF_COMPOSE: RHEL-9.9.0-Nightly
-        TMT_DISTRO: rhel-9.9
+        TF_COMPOSE: RHEL-10.3-Nightly
+        TMT_DISTRO: rhel-10.3
+    - if: $COMPOSE_NAME == "FedoraCurrentRelease"
+      variables:
+        TF_COMPOSE: Fedora-45-Cloud-Base
+        TMT_DISTRO: fedora-45
+        # FIPS is not supported on Fedora
+        TFCLI_TMT_PREPARE: ""
+    - if: $COMPOSE_NAME == "FedoraNext"
+      allow_failure: true
+      variables:
+        TF_COMPOSE: Fedora-Rawhide-Cloud-Base
+        # set fedora-9999 to avoid bumping every release
+        TMT_DISTRO: fedora-9999
+        # FIPS is not supported on Fedora
+        TFCLI_TMT_PREPARE: ""
+
+# Skip matrix jobs whose compose is not selected in the COMPOSES variable,
+# set in the "Run pipeline" form or otherwise in the pipeline, see the
+# COMPOSES variable. The check for a non-empty COMPOSES makes an empty
+# value run all composes of each job. One rule per compose: matrix variables
+# are available in rules:if expressions, but a variable cannot be expanded
+# inside a regular expression (nested variables are not supported), so the
+# name of the compose of the current matrix job is compared with equality
+# instead. '$COMPOSES != null && $COMPOSES != ""' is true when a non-empty
+# set of composes is selected; '$COMPOSES' alone cannot be used for that, a
+# variable defined with an empty value is truthy, and single-character
+# regular expressions like /./ are not supported by the expression language.
+.composes_filter:
+  rules:
+    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "Rhel10Next" && $COMPOSES !~ /Rhel10Next/'
+      when: never
+    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "Rhel10CurrentRelease" && $COMPOSES !~ /Rhel10CurrentRelease/'
+      when: never
+    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "FedoraCurrentRelease" && $COMPOSES !~ /FedoraCurrentRelease/'
+      when: never
+    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "FedoraNext" && $COMPOSES !~ /FedoraNext/'
+      when: never
 
 .download_artifacts_from_tf: &download_artifacts_from_tf
   - UUID_REGEX="[0-9a-fA-F]{8}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{12}"
@@ -169,29 +227,41 @@ variables:
 # Other pipelines download artifacts of this job by its name, keep the job
 # name (and artifact file names) unchanged.
 tf_tests:
-  extends:
-    - .parallel
-    - .tf_tests
+  extends: .tf_tests
+  parallel:
+    matrix:
+      - COMPOSE_NAME: *all_compose_names
   variables:
     # name (regex) of tmt plans to run, passed to testing-farm --plan
     TMT_PLAN: ^/tmt/plans/system/
+    # composes this job runs when the COMPOSES variable is not set in the
+    # pipeline (Run pipeline form, push option, schedule); a COMPOSES
+    # variable set in the pipeline overrides this for all test jobs, see
+    # the top-level COMPOSES variable
+    COMPOSES: Rhel10Next,Rhel10CurrentRelease,FedoraCurrentRelease
   rules:
+    - !reference [.composes_filter, rules]
     # do not run when only the bundled plan set is selected
     - if: $PLAN_SET == "bundled"
       when: never
-    - !reference [.parallel, rules]
+    - !reference [.composes, rules]
 
 # Run tests with dependencies bundled from upstream sources.
 tf_tests_bundled:
-  extends:
-    - .parallel
-    - .tf_tests
+  extends: .tf_tests
+  parallel:
+    matrix:
+      - COMPOSE_NAME: *all_compose_names
   variables:
     # name (regex) of tmt plans to run, passed to testing-farm --plan
     TMT_PLAN: ^/tmt/plans/bundled/
+    # composes this job runs when the COMPOSES variable is not set in the
+    # pipeline, see tf_tests
+    COMPOSES: Rhel10Next,FedoraCurrentRelease
   rules:
+    - !reference [.composes_filter, rules]
     # run only when the bundled plan set is selected, alone or together
     # with the system one
     - if: $PLAN_SET != "bundled" && $PLAN_SET != "all"
       when: never
-    - !reference [.parallel, rules]
+    - !reference [.composes, rules]
