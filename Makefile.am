@@ -47,10 +47,13 @@ SPEC			= rpm/$(PACKAGE_NAME).spec
 SPEC_CONFIGURE_BUNDLE_OPTIONS ?= --enable-local-build --enable-individual-bundling --enable-use-local-cache-only
 
 # Number of gems bundler installs in parallel. Overridable on the make
-# command line or by the BUNDLE_JOBS environment variable. Keep the default
-# low: parallel gem downloads from many CI machines at once can overload
-# rubygems.org (see commit 4c6348be7). Higher values are fine when gems are
-# downloaded from a mirror.
+# command line or by the BUNDLE_JOBS environment variable. The value is
+# sanitized and clamped to the number of processors when written into the
+# bundler config: values below 1 and invalid values are treated as 1 and
+# running more gem installs in parallel than there are processors slows
+# the build down. Keep the default low: parallel gem downloads from many
+# CI machines at once can overload rubygems.org (see commit 4c6348be7).
+# Higher values are fine when gems are downloaded from a mirror.
 BUNDLE_JOBS ?= 1
 
 TARFILES		= $(PACKAGE_NAME)-$(VERSION).tar.bz2 \
@@ -164,7 +167,11 @@ else
 endif
 	echo 'BUNDLE_TIMEOUT: 30' >> .bundle/config
 	echo 'BUNDLE_RETRY: 30' >> .bundle/config
-	echo 'BUNDLE_JOBS: "$(BUNDLE_JOBS)"' >> .bundle/config
+	cpus=$$(nproc 2>/dev/null || echo 1); \
+	jobs="$(BUNDLE_JOBS)"; \
+	[ $$jobs -ge 1 ] 2>/dev/null || jobs=1; \
+	[ $$jobs -le $$cpus ] || jobs=$$cpus; \
+	echo "BUNDLE_JOBS: \"$$jobs\"" >> .bundle/config
 	echo 'BUNDLE_FORCE_RUBY_PLATFORM: "true"' >> .bundle/config
 if INDIVIDUAL_BUNDLING
 # Individual bundling reuses system gems and bundles only the missing ones,
