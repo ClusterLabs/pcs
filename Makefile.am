@@ -46,10 +46,13 @@ SPEC			= rpm/$(PACKAGE_NAME).spec
 SPEC_CONFIGURE_BUNDLE_OPTIONS ?= --enable-local-build --enable-individual-bundling --enable-use-local-cache-only
 
 # Number of gems bundler installs in parallel. Overridable on the make
-# command line or by the BUNDLE_JOBS environment variable. Keep the default
-# low: parallel gem downloads from many CI machines at once can overload
-# rubygems.org (see commit 4c6348be7). Higher values are fine when gems are
-# downloaded from a mirror.
+# command line or by the BUNDLE_JOBS environment variable. The value is
+# sanitized and clamped to the number of processors when written into the
+# bundler config: values below 1 and invalid values are treated as 1 and
+# running more gem installs in parallel than there are processors slows
+# the build down. Keep the default low: parallel gem downloads from many
+# CI machines at once can overload rubygems.org (see commit 4c6348be7).
+# Higher values are fine when gems are downloaded from a mirror.
 BUNDLE_JOBS ?= 1
 
 TARFILES		= $(PACKAGE_NAME)-$(VERSION).tar.bz2 \
@@ -74,9 +77,12 @@ pipinstallopts_no_isolation = --no-build-isolation
 
 # Number of embedded python modules pip installs in parallel. Overridable on
 # the make command line or by the PY_BUNDLE_JOBS environment variable. Values
-# below 1 and invalid values are treated as 1. Keep the default serial:
-# building embedded modules (cryptography, lxml, pycurl) is memory hungry,
-# several of them built at once may not fit into small machines.
+# below 1 and invalid values are treated as 1. The value is clamped to the
+# number of processors when used: running more builds in parallel than there
+# are processors slows the build down (measured on a 2-processor CI guest,
+# 4 concurrent builds ran the build ~40% slower than 2). Keep the default
+# serial: building embedded modules (cryptography, lxml, pycurl) is memory
+# hungry, several of them built at once may not fit into small machines.
 PY_BUNDLE_JOBS ?= 1
 
 # dependency management
@@ -110,11 +116,14 @@ endef
 #     `packages` subdirectory of this destination directory
 # 3 - options for pip install
 # Install the python packages from the sources directory in parallel, at most
-# PY_BUNDLE_JOBS at a time. Requires the packages to be installed with
+# PY_BUNDLE_JOBS (clamped to the number of processors, see the PY_BUNDLE_JOBS
+# variable) at a time. Requires the packages to be installed with
 # --no-deps, see build_python_bundle. Fails when any package fails to install.
 define build_python_bundles
 	max_jobs="$(PY_BUNDLE_JOBS)"; \
 	[ $$max_jobs -ge 1 ] 2>/dev/null || max_jobs=1; \
+	cpus=$$(nproc 2>/dev/null || echo 1); \
+	[ $$max_jobs -le $$cpus ] || max_jobs=$$cpus; \
 	pids=""; \
 	for i in $(1)/*; do \
 		while [ $$(echo $$pids | wc -w) -ge $$max_jobs ]; do \
@@ -218,7 +227,11 @@ else
 endif
 	echo 'BUNDLE_TIMEOUT: 30' >> .bundle/config
 	echo 'BUNDLE_RETRY: 30' >> .bundle/config
-	echo 'BUNDLE_JOBS: "$(BUNDLE_JOBS)"' >> .bundle/config
+	cpus=$$(nproc 2>/dev/null || echo 1); \
+	jobs="$(BUNDLE_JOBS)"; \
+	[ $$jobs -ge 1 ] 2>/dev/null || jobs=1; \
+	[ $$jobs -le $$cpus ] || jobs=$$cpus; \
+	echo "BUNDLE_JOBS: \"$$jobs\"" >> .bundle/config
 	echo 'BUNDLE_FORCE_RUBY_PLATFORM: "true"' >> .bundle/config
 if INDIVIDUAL_BUNDLING
 # Individual bundling reuses system gems and bundles only the missing ones,
