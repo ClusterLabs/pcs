@@ -302,6 +302,16 @@ finish:
         - python_tier0_tests$
         - ruby_tests$
 
+    provision+:
+      # https://tmt.readthedocs.io/en/stable/spec/hardware.html
+      # the plan builds the full bundle, request more than the default
+      # small guest, so that parallel building (BUNDLE_JOBS,
+      # PY_BUNDLE_JOBS, see Makefile.am) is not slowed down by a lack of
+      # processors; requests beyond the guest size are clamped by make
+      hardware:
+        cpu:
+          processors: ">= 4"
+
     prepare+:
       - *dev_venv
 
