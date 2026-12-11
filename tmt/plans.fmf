@@ -234,7 +234,7 @@ finish:
             'resource-agents*' 'booth*' 'sbd*'
 
 
-  /tier1: &tier1
+  /tier1:
     summary: Run distcheck, rpm_build, tier1 and smoke tests
 
     discover+:
@@ -245,7 +245,8 @@ finish:
         - python_tier1_tests$
         - python_smoke_tests$
 
-    provision+:
+    # the provision requirement is shared with the bundled tier1 plans
+    provision+: &tier1_provision
       # https://tmt.readthedocs.io/en/stable/spec/hardware.html
       hardware:
         cpu:
@@ -321,4 +322,28 @@ finish:
           - dnf remove -y 'corosync*' 'pacemaker*' 'fence-agents*' \
             'resource-agents*' 'booth*' 'sbd*'
 
-  /tier1: *tier1
+  # Distcheck in the bundled set builds the whole bundle inside the unpacked
+  # tarball and takes several times longer than in the system set. Running it
+  # in the tier1 plan would serialize the plan behind it, so run it as a
+  # separate plan on its own guest, in parallel with the tier1 plan. The
+  # plan name matches the "tier1" pipeline plan filter.
+  /tier1_distcheck:
+    summary: Run distcheck
+
+    discover+:
+      test:
+        - distcheck$
+
+    provision+: *tier1_provision
+
+  /tier1:
+    summary: Run rpm_build, tier1 and smoke tests
+
+    discover+:
+      test:
+        - autotools_rpmbuild$
+        - rpm_build$
+        - python_tier1_tests$
+        - python_smoke_tests$
+
+    provision+: *tier1_provision
