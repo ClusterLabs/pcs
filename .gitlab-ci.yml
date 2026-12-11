@@ -37,8 +37,9 @@ variables:
       Empty means run all composes of each test job. Pipelines which do not
       set this variable (e.g. triggered by a push) run the default composes
       of each test job instead, see the variables of the tf_tests and
-      tf_tests_bundled jobs. A value which matches no compose name runs no
-      test jobs.
+      tf_tests_bundled jobs. A value which matches no compose name (e.g.
+      "none") runs no test jobs; use it together with CUSTOM_TF_COMPOSE to
+      run only the custom jobs.
     value: Rhel10Next,FedoraCurrentRelease
   PLAN_FILTER:
     description: Predefined plan filters for testing farm. Default is empty
@@ -103,6 +104,45 @@ variables:
       - ""
       - $PCS_RUBYGEMS_REGISTRY
   TFCLI_TMT_PREPARE: $ENABLE_FIPS
+  # Test an arbitrary one-off compose that is not in the matrices of the
+  # tf_tests and tf_tests_bundled jobs with the tf_tests_custom and
+  # tf_tests_bundled_custom jobs (defined at the end of this file). Set
+  # CUSTOM_TF_COMPOSE and CUSTOM_TMT_DISTRO to enable them, e.g.
+  #   CUSTOM_TF_COMPOSE=RHEL-10.0-Nightly CUSTOM_TMT_DISTRO=rhel-10.0
+  # Other values: RHEL-9.10.0-Nightly with CUSTOM_TMT_DISTRO=rhel-9.10.
+  # The jobs are skipped when CUSTOM_TF_COMPOSE is empty. A COMPOSES value
+  # which matches no compose name (e.g. COMPOSES=none) skips the tf_tests
+  # and tf_tests_bundled jobs, so that only the custom jobs run.
+  # CUSTOM_COMPOSE_NAME is used as part of rpm names and as the environment
+  # COMPOSE_NAME passed to testing-farm (letters and numbers only).
+  CUSTOM_TF_COMPOSE:
+    description: Name of the testing-farm compose to run the custom jobs on.
+      The custom jobs (tf_tests_custom and tf_tests_bundled_custom) are
+      skipped when this is empty. Example - RHEL-10.0-Nightly (use
+      CUSTOM_TMT_DISTRO=rhel-10.0 together with it), RHEL-9.10.0-Nightly
+      (use CUSTOM_TMT_DISTRO=rhel-9.10).
+      https://api.testing-farm.io/v0.1/composes/public
+      https://api.testing-farm.io/v0.1/composes/redhat
+    value: ""
+  CUSTOM_TMT_DISTRO:
+    description: Value of the tmt context variable distro for the custom
+      compose, e.g. rhel-10.0. Required when CUSTOM_TF_COMPOSE is set.
+      https://tmt.readthedocs.io/en/stable/spec/context.html
+    value: ""
+  CUSTOM_COMPOSE_NAME:
+    description: Short name of the custom compose used as part of rpm names
+      and as the environment COMPOSE_NAME passed to testing-farm. Must
+      contain only letters and numbers. Empty means custom.
+    value: custom
+  CUSTOM_TMT_PREPARE:
+    description: Value of testing-farm --tmt-prepare for the custom jobs.
+      The default option enables FIPS mode (suitable for RHEL-like
+      composes). Select empty for composes without FIPS support (e.g.
+      Fedora).
+    value: $ENABLE_FIPS
+    options:
+      - $ENABLE_FIPS
+      - ""
   TF_REQUEST_ID_FILE: /tmp/tf_request_id-$CI_JOB_ID
   TF_EXIT_CODE_FILE: /tmp/tf_exit_code-$CI_JOB_ID
 
@@ -304,3 +344,61 @@ tf_tests_bundled:
     - if: $PLAN_SET != "bundled" && $PLAN_SET != "all"
       when: never
     - !reference [.composes, rules]
+
+# Common part of the tf_tests_custom and tf_tests_bundled_custom jobs:
+# validate the custom compose variables and set a default COMPOSE_NAME,
+# see those jobs.
+.tf_tests_custom:
+  before_script:
+    - |
+      if [[ -z "$TMT_DISTRO" ]]; then
+        echo "CUSTOM_TMT_DISTRO must be set together with CUSTOM_TF_COMPOSE" >&2
+        exit 1
+      fi
+      if [[ -z "$COMPOSE_NAME" ]]; then
+        COMPOSE_NAME=custom
+      elif [[ ! "$COMPOSE_NAME" =~ ^[A-Za-z0-9]+$ ]]; then
+        echo "CUSTOM_COMPOSE_NAME ('$COMPOSE_NAME') must contain only letters and numbers" >&2
+        exit 1
+      fi
+
+# Run tests on an arbitrary one-off compose that is not in the matrices
+# above. The compose is specified with the CUSTOM_TF_COMPOSE,
+# CUSTOM_TMT_DISTRO, CUSTOM_COMPOSE_NAME and CUSTOM_TMT_PREPARE
+# variables (see their descriptions); the jobs are skipped when
+# CUSTOM_TF_COMPOSE is empty. Not affected by the COMPOSES variable.
+tf_tests_custom:
+  extends: [.tf_tests, .tf_tests_custom]
+  variables:
+    # name (regex) of tmt plans to run, passed to testing-farm --plan
+    TMT_PLAN: ^/tmt/plans/system/
+    COMPOSE_NAME: $CUSTOM_COMPOSE_NAME
+    TF_COMPOSE: $CUSTOM_TF_COMPOSE
+    TMT_DISTRO: $CUSTOM_TMT_DISTRO
+    TFCLI_TMT_PREPARE: $CUSTOM_TMT_PREPARE
+  rules:
+    - if: '$CUSTOM_TF_COMPOSE == null || $CUSTOM_TF_COMPOSE == ""'
+      when: never
+    # do not run when only the bundled plan set is selected
+    - if: $PLAN_SET == "bundled"
+      when: never
+    - when: always
+
+# Bundled counterpart of tf_tests_custom, see that job.
+tf_tests_bundled_custom:
+  extends: [.tf_tests, .tf_tests_custom]
+  variables:
+    # name (regex) of tmt plans to run, passed to testing-farm --plan
+    TMT_PLAN: ^/tmt/plans/bundled/
+    COMPOSE_NAME: $CUSTOM_COMPOSE_NAME
+    TF_COMPOSE: $CUSTOM_TF_COMPOSE
+    TMT_DISTRO: $CUSTOM_TMT_DISTRO
+    TFCLI_TMT_PREPARE: $CUSTOM_TMT_PREPARE
+  rules:
+    - if: '$CUSTOM_TF_COMPOSE == null || $CUSTOM_TF_COMPOSE == ""'
+      when: never
+    # run only when the bundled plan set is selected, alone or together
+    # with the system one
+    - if: $PLAN_SET != "bundled" && $PLAN_SET != "all"
+      when: never
+    - when: always
