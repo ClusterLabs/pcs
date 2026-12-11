@@ -78,6 +78,9 @@ on:
           - 'pcs-0.12'
           - 'pcs-0.11'
       custom_tmt_plan_regex:
+        # The predefined selections are qualified in the setup-matrix job
+        # to select only the system tmt plans, on target branches with
+        # and without the plan sets
         description: 'Custom tmt plan regex'
         type: choice
         default: ''
@@ -186,7 +189,7 @@ jobs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
       git_ref: ${{ steps.set-matrix.outputs.git_ref }}
       custom_tmt_plan_regex: >-
-        ${{ steps.parse-comment.outputs.custom_tmt_plan_regex }}
+        ${{ steps.set-matrix.outputs.custom_tmt_plan_regex }}
     steps:
       - name: Parse custom tmt plan regex from comment
         id: parse-comment
@@ -210,6 +213,9 @@ jobs:
           INPUT_BRANCH: ${{ inputs.branch }}
           INPUT_PR_NUMBER: ${{ inputs.pr_number }}
           INPUT_TARGET_BRANCH: ${{ inputs.target_branch }}
+          INPUT_CUSTOM_TMT_PLAN_REGEX: ${{ inputs.custom_tmt_plan_regex }}
+          COMMENT_CUSTOM_TMT_PLAN_REGEX: >-
+            ${{ steps.parse-comment.outputs.custom_tmt_plan_regex }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -265,7 +271,7 @@ jobs:
           MAIN_MATRIX='{
             "include": [{
               "compose": "CentOS-Stream-10",
-              "tmt_plan_regex": "linters",
+              "tmt_plan_regex": "linters$",
               "tmt_context": "distro=centos-stream-10",
               "variables": "COMPOSE_NAME=CentOSStream10"
             }]
@@ -273,7 +279,7 @@ jobs:
           PCS_1X_MATRIX='{
             "include": [{
               "compose": "CentOS-Stream-10",
-              "tmt_plan_regex": "linters",
+              "tmt_plan_regex": "linters$",
               "tmt_context": "distro=centos-stream-10",
               "variables": "COMPOSE_NAME=CentOSStream10"
             }]
@@ -281,7 +287,7 @@ jobs:
           PCS_012_MATRIX='{
             "include": [{
               "compose": "CentOS-Stream-10",
-              "tmt_plan_regex": "linters",
+              "tmt_plan_regex": "linters$",
               "tmt_context": "distro=centos-stream-10",
               "variables": "COMPOSE_NAME=CentOSStream10"
             }]
@@ -289,7 +295,7 @@ jobs:
           PCS_011_MATRIX='{
             "include": [{
               "compose": "CentOS-Stream-9",
-              "tmt_plan_regex": "linters",
+              "tmt_plan_regex": "linters$",
               "tmt_context": "distro=centos-stream-9",
               "variables": "COMPOSE_NAME=CentOSStream9"
             }]
@@ -310,8 +316,39 @@ jobs:
               ;;
           esac
 
+          # Qualify the custom plan selection so that only the system
+          # plans are selected; e.g. 'tier0' would otherwise also match
+          # the bundled linters_tier0 plan. The workflow is run from one
+          # branch for all target branches, and the plans are split into
+          # the system and bundled sets on some branches and may be split
+          # on the others later; the negative lookahead makes the
+          # qualified regex match a plan name with and without the split.
+          # Unknown regex parts pass through unchanged.
+          CUSTOM_REGEX="${COMMENT_CUSTOM_TMT_PLAN_REGEX}"
+          if [[ -z "$CUSTOM_REGEX" ]]; then
+            CUSTOM_REGEX="${INPUT_CUSTOM_TMT_PLAN_REGEX}"
+          fi
+          TRANSLATED=""
+          IFS='|' read -ra PLAN_ATOMS <<< "$CUSTOM_REGEX"
+          for ATOM in "${PLAN_ATOMS[@]}"; do
+            case "$ATOM" in
+              linters)
+                ATOM="^(?!.*bundled).*linters$"
+                ;;
+              tier0)
+                ATOM="^(?!.*bundled).*tier0$"
+                ;;
+              tier1)
+                ATOM="^(?!.*bundled).*tier1$"
+                ;;
+            esac
+            TRANSLATED="${TRANSLATED:+${TRANSLATED}|}${ATOM}"
+          done
+          CUSTOM_REGEX="$TRANSLATED"
+
           echo "matrix=$(echo "$MATRIX" | jq -c .)" >> "$GITHUB_OUTPUT"
           echo "git_ref=${GIT_REF}" >> "$GITHUB_OUTPUT"
+          echo "custom_tmt_plan_regex=${CUSTOM_REGEX}" >> "$GITHUB_OUTPUT"
 
   tf-tests:
     # The setup-matrix job may block and require approval if
@@ -332,7 +369,6 @@ jobs:
           tmt_plan_regex: >-
             ${{
               needs.setup-matrix.outputs.custom_tmt_plan_regex
-              || inputs.custom_tmt_plan_regex
               || matrix.tmt_plan_regex
             }}
           compose: ${{ matrix.compose }}
