@@ -32,7 +32,8 @@ variables:
       "Rhel10CurrentRelease,FedoraCurrentRelease". A compose is selected
       when its name matches the value as a case-sensitive substring, so e.g.
       "Fedora" selects both Fedora composes. Possible composes are
-      Rhel10Next, Rhel10CurrentRelease, FedoraCurrentRelease and FedoraNext.
+      Rhel10Next, Rhel10CurrentRelease, FedoraCurrentRelease, FedoraNext
+      and CentOSStream10.
       Empty means run all composes of each test job. Pipelines which do not
       set this variable (e.g. triggered by a push) run the default composes
       of each test job instead, see the variables of the tf_tests and
@@ -105,6 +106,7 @@ variables:
   - Rhel10CurrentRelease
   - FedoraCurrentRelease
   - FedoraNext
+  - CentOSStream10
 
 # Set TF_COMPOSE and TMT_DISTRO for each COMPOSE_NAME used in the matrices
 # of the tf_tests and tf_tests_bundled jobs. Referenced from the jobs' rules.
@@ -132,6 +134,10 @@ variables:
         TMT_DISTRO: fedora-9999
         # FIPS is not supported on Fedora
         TFCLI_TMT_PREPARE: ""
+    - if: $COMPOSE_NAME == "CentOSStream10"
+      variables:
+        TF_COMPOSE: CentOS-Stream-10
+        TMT_DISTRO: centos-stream-10
 
 # Skip matrix jobs whose compose is not selected in the COMPOSES variable,
 # set in the "Run pipeline" form or otherwise in the pipeline, see the
@@ -153,6 +159,8 @@ variables:
     - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "FedoraCurrentRelease" && $COMPOSES !~ /FedoraCurrentRelease/'
       when: never
     - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "FedoraNext" && $COMPOSES !~ /FedoraNext/'
+      when: never
+    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "CentOSStream10" && $COMPOSES !~ /CentOSStream10/'
       when: never
 
 .download_artifacts_from_tf: &download_artifacts_from_tf
