@@ -72,19 +72,7 @@ path: /
   tag: [rpm_build, smoke, tier1]
   # Pass SPEC_CONFIGURE_BUNDLE_OPTIONS to make when it is set in the plan
   # environment, so each plan builds rpms with its own bundling options.
-  test: |
-    BUNDLE_OPTIONS="" &&
-    if [ -n "${SPEC_CONFIGURE_BUNDLE_OPTIONS+x}" ]; then
-      BUNDLE_OPTIONS="SPEC_CONFIGURE_BUNDLE_OPTIONS=$SPEC_CONFIGURE_BUNDLE_OPTIONS"
-    fi &&
-    make CI_BRANCH=${COMPOSE_NAME} ${BUNDLE_OPTIONS:+"$BUNDLE_OPTIONS"} \
-      rpm/pcs.spec &&
-    dnf builddep -y rpm/pcs.spec &&
-    make CI_BRANCH=${COMPOSE_NAME} ${BUNDLE_OPTIONS:+"$BUNDLE_OPTIONS"} rpm &&
-    mkdir -p rpms &&
-    cp -v $(find rpm  -type f -name '*.rpm' -not -name '*.src.rpm') rpms &&
-    cp -rv rpms $TMT_PLAN_DATA &&
-    cp -rv rpms $TMT_TEST_DATA
+  test: tmt/scripts/rpm_build.sh
 
 /python_tier1_tests:
   summary: Install pcs rpm and run pcs python tier1 tests
@@ -103,16 +91,4 @@ path: /
   tag: [smoke]
    # installing built pcs.rpm installs pacemaker, corosync, etc. as dependencies
    # rm -rf pcs - to make sure we are testing installed packages and not sources
-  test: |
-    dnf install -y \
-      $TMT_PLAN_DATA/rpms/pcs-*${COMPOSE_NAME}*$(rpm -E %{dist}).*.rpm &&
-    rm -rf pcs pcsd pcs_bundled &&
-    sed -n -i "s/^PCSD_DEBUG=.*/PCSD_DEBUG=true/p" /etc/sysconfig/pcsd &&
-    systemctl start pcsd &&
-    sleep 2 &&
-    EXIT_CODE=0 &&
-    pcs_test/smoke.sh || EXIT_CODE=$? &&
-    mkdir -p {$TMT_PLAN_DATA,$TMT_TEST_DATA}/var/log/ &&
-    cp -rv /var/log/pcsd $TMT_PLAN_DATA/var/log &&
-    cp -rv /var/log/pcsd $TMT_TEST_DATA/var/log &&
-    exit $EXIT_CODE
+  test: tmt/scripts/python_smoke_tests.sh
