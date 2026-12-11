@@ -248,7 +248,17 @@ variables:
   - echo "$REQUEST_ID" > "$TF_REQUEST_ID_FILE"
   - echo "Testing Farm request id is $REQUEST_ID"
   - EXIT_CODE=0
-  - testing-farm watch --id "$REQUEST_ID" || EXIT_CODE=$?
+  # Print a message from time to time while waiting for testing farm, so
+  # that the connection between the runner and gitlab is not closed after
+  # a long time without output (e.g. by an idle timeout of a proxy between
+  # them) and it is visible in the job log that the job is still waiting.
+  - >
+    (while sleep 300; do
+      echo "Testing Farm request $REQUEST_ID still running ($(date -u +%H:%M:%SZ))";
+    done) &
+    HEARTBEAT_PID=$!;
+    trap "kill $HEARTBEAT_PID" EXIT;
+    testing-farm watch --id "$REQUEST_ID" || EXIT_CODE=$?
   - echo $EXIT_CODE > "$TF_EXIT_CODE_FILE"
   - >
     curl --insecure --location --remote-name \
