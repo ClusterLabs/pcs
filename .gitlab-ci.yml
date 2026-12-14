@@ -29,18 +29,17 @@ variables:
       - ""
   COMPOSES:
     description: Comma-separated list of composes to run tests on, e.g.
-      "Rhel10CurrentRelease,FedoraCurrentRelease". A compose is selected
+      "Rhel9CurrentRelease,CentOSStream9". A compose is selected
       when its name matches the value as a case-sensitive substring, so e.g.
-      "Fedora" selects both Fedora composes. Possible composes are
-      Rhel10Next, Rhel10CurrentRelease, FedoraCurrentRelease, FedoraNext
-      and CentOSStream10.
+      "Rhel9" selects both RHEL-9 composes. Possible composes are
+      Rhel9Next, Rhel9CurrentRelease and CentOSStream9.
       Empty means run all composes of each test job. Pipelines which do not
       set this variable (e.g. triggered by a push) run the default composes
       of each test job instead, see the variables of the tf_tests and
       tf_tests_bundled jobs. A value which matches no compose name (e.g.
       "none") runs no test jobs; use it together with CUSTOM_TF_COMPOSE to
       run only the custom jobs.
-    value: Rhel10Next,FedoraCurrentRelease
+    value: Rhel9Next,Rhel9CurrentRelease
   PLAN_FILTER:
     description: Predefined plan filters for testing farm. Default is empty
       which means run all plans of the selected plan set (see PLAN_SET).
@@ -86,8 +85,8 @@ variables:
   # The jobs variables below have no description on purpose: a variable
   # without a description is not shown in the "Run pipeline" form. Override
   # them for a single pipeline e.g. by
-  # 'git push -o ci.variable="TFCLI_ENV_PY_BUNDLE_JOBS=1"'. The values are
-  # clamped to the number of processors by make, see Makefile.am.
+  # 'git push -o ci.variable="TFCLI_ENV_RUBYGEMS_BUNDLE_JOBS=1"'. The value
+  # is clamped to the number of processors by make, see Makefile.am.
   TFCLI_ENV_PYPI_REGISTRY:
     description: URL of a python package index to be used by pip instead of
       the default one. Default is empty, which means the default index
@@ -108,8 +107,6 @@ variables:
     options:
       - ""
       - $PCS_RUBYGEMS_REGISTRY
-  # number of embedded python modules pip installs in parallel when building pcs
-  TFCLI_ENV_PY_BUNDLE_JOBS: "4"
   # number of gems bundler installs in parallel when building pcs, keep low when
   # downloading from rubygems.org directly, see BUNDLE_JOBS in Makefile.am
   TFCLI_ENV_RUBYGEMS_BUNDLE_JOBS: "2"
@@ -118,8 +115,8 @@ variables:
   # tf_tests and tf_tests_bundled jobs with the tf_tests_custom and
   # tf_tests_bundled_custom jobs (defined at the end of this file). Set
   # CUSTOM_TF_COMPOSE and CUSTOM_TMT_DISTRO to enable them, e.g.
-  #   CUSTOM_TF_COMPOSE=RHEL-10.0-Nightly CUSTOM_TMT_DISTRO=rhel-10.0
-  # Other values: RHEL-9.10.0-Nightly with CUSTOM_TMT_DISTRO=rhel-9.10.
+  #   CUSTOM_TF_COMPOSE=RHEL-9.10.0-Nightly CUSTOM_TMT_DISTRO=rhel-9.10
+  # Other values: CentOS-Stream-9 with CUSTOM_TMT_DISTRO=centos-stream-9.
   # The jobs are skipped when CUSTOM_TF_COMPOSE is empty. A COMPOSES value
   # which matches no compose name (e.g. COMPOSES=none) skips the tf_tests
   # and tf_tests_bundled jobs, so that only the custom jobs run.
@@ -128,15 +125,15 @@ variables:
   CUSTOM_TF_COMPOSE:
     description: Name of the testing-farm compose to run the custom jobs on.
       The custom jobs (tf_tests_custom and tf_tests_bundled_custom) are
-      skipped when this is empty. Example - RHEL-10.0-Nightly (use
-      CUSTOM_TMT_DISTRO=rhel-10.0 together with it), RHEL-9.10.0-Nightly
-      (use CUSTOM_TMT_DISTRO=rhel-9.10).
+      skipped when this is empty. Example - RHEL-9.10.0-Nightly (use
+      CUSTOM_TMT_DISTRO=rhel-9.10 together with it), CentOS-Stream-9
+      (use CUSTOM_TMT_DISTRO=centos-stream-9).
       https://api.testing-farm.io/v0.1/composes/public
       https://api.testing-farm.io/v0.1/composes/redhat
     value: ""
   CUSTOM_TMT_DISTRO:
     description: Value of the tmt context variable distro for the custom
-      compose, e.g. rhel-10.0. Required when CUSTOM_TF_COMPOSE is set.
+      compose, e.g. rhel-9.10. Required when CUSTOM_TF_COMPOSE is set.
       https://tmt.readthedocs.io/en/stable/spec/context.html
     value: ""
   CUSTOM_COMPOSE_NAME:
@@ -147,8 +144,7 @@ variables:
   CUSTOM_TMT_PREPARE:
     description: Value of testing-farm --tmt-prepare for the custom jobs.
       The default option enables FIPS mode (suitable for RHEL-like
-      composes). Select empty for composes without FIPS support (e.g.
-      Fedora).
+      composes). Select empty for composes without FIPS support.
     value: $ENABLE_FIPS
     options:
       - $ENABLE_FIPS
@@ -181,42 +177,26 @@ variables:
 # .composes_filter, list it in the description of the COMPOSES variable and
 # consider whether the default compose sets of the jobs should contain it.
 .all_compose_names: &all_compose_names
-  - Rhel10Next
-  - Rhel10CurrentRelease
-  - FedoraCurrentRelease
-  - FedoraNext
-  - CentOSStream10
+  - Rhel9Next
+  - Rhel9CurrentRelease
+  - CentOSStream9
 
 # Set TF_COMPOSE and TMT_DISTRO for each COMPOSE_NAME used in the matrices
 # of the tf_tests and tf_tests_bundled jobs. Referenced from the jobs' rules.
 .composes:
   rules:
-    - if: $COMPOSE_NAME == "Rhel10Next"
+    - if: $COMPOSE_NAME == "Rhel9Next"
       variables:
-        TF_COMPOSE: RHEL-10.4-Nightly
-        TMT_DISTRO: rhel-10.4
-    - if: $COMPOSE_NAME == "Rhel10CurrentRelease"
+        TF_COMPOSE: RHEL-9.10.0-Nightly
+        TMT_DISTRO: rhel-9.10
+    - if: $COMPOSE_NAME == "Rhel9CurrentRelease"
       variables:
-        TF_COMPOSE: RHEL-10.3-Nightly
-        TMT_DISTRO: rhel-10.3
-    - if: $COMPOSE_NAME == "FedoraCurrentRelease"
+        TF_COMPOSE: RHEL-9.9.0-Nightly
+        TMT_DISTRO: rhel-9.9
+    - if: $COMPOSE_NAME == "CentOSStream9"
       variables:
-        TF_COMPOSE: Fedora-45-Cloud-Base
-        TMT_DISTRO: fedora-45
-        # FIPS is not supported on Fedora
-        TFCLI_TMT_PREPARE: ""
-    - if: $COMPOSE_NAME == "FedoraNext"
-      allow_failure: true
-      variables:
-        TF_COMPOSE: Fedora-Rawhide-Cloud-Base
-        # set fedora-9999 to avoid bumping every release
-        TMT_DISTRO: fedora-9999
-        # FIPS is not supported on Fedora
-        TFCLI_TMT_PREPARE: ""
-    - if: $COMPOSE_NAME == "CentOSStream10"
-      variables:
-        TF_COMPOSE: CentOS-Stream-10
-        TMT_DISTRO: centos-stream-10
+        TF_COMPOSE: CentOS-Stream-9
+        TMT_DISTRO: centos-stream-9
 
 # Skip matrix jobs whose compose is not selected in the COMPOSES variable,
 # set in the "Run pipeline" form or otherwise in the pipeline, see the
@@ -231,15 +211,11 @@ variables:
 # regular expressions like /./ are not supported by the expression language.
 .composes_filter:
   rules:
-    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "Rhel10Next" && $COMPOSES !~ /Rhel10Next/'
+    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "Rhel9Next" && $COMPOSES !~ /Rhel9Next/'
       when: never
-    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "Rhel10CurrentRelease" && $COMPOSES !~ /Rhel10CurrentRelease/'
+    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "Rhel9CurrentRelease" && $COMPOSES !~ /Rhel9CurrentRelease/'
       when: never
-    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "FedoraCurrentRelease" && $COMPOSES !~ /FedoraCurrentRelease/'
-      when: never
-    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "FedoraNext" && $COMPOSES !~ /FedoraNext/'
-      when: never
-    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "CentOSStream10" && $COMPOSES !~ /CentOSStream10/'
+    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "CentOSStream9" && $COMPOSES !~ /CentOSStream9/'
       when: never
 
 .download_artifacts_from_tf: &download_artifacts_from_tf
@@ -298,7 +274,6 @@ variables:
       ${TFCLI_ENV_PYPI_REGISTRY:+--environment PIP_INDEX_URL=$TFCLI_ENV_PYPI_REGISTRY}
       ${TFCLI_ENV_RUBYGEMS_REGISTRY:+--environment BUNDLE_MIRROR__ALL=$TFCLI_ENV_RUBYGEMS_REGISTRY}
       ${TFCLI_ENV_RUBYGEMS_BUNDLE_JOBS:+--environment BUNDLE_JOBS=$TFCLI_ENV_RUBYGEMS_BUNDLE_JOBS}
-      ${TFCLI_ENV_PY_BUNDLE_JOBS:+--environment PY_BUNDLE_JOBS=$TFCLI_ENV_PY_BUNDLE_JOBS}
       --plan "$TMT_PLAN"
       --plan-filter "$TFCLI_PLAN_FILTER"
       --test-filter "$TFCLI_TEST_FILTER"
@@ -339,7 +314,7 @@ tf_tests:
     # pipeline (Run pipeline form, push option, schedule); a COMPOSES
     # variable set in the pipeline overrides this for all test jobs, see
     # the top-level COMPOSES variable
-    COMPOSES: Rhel10Next,Rhel10CurrentRelease,FedoraCurrentRelease
+    COMPOSES: Rhel9Next,Rhel9CurrentRelease
   rules:
     - !reference [.composes_filter, rules]
     # do not run when only the bundled plan set is selected
@@ -358,7 +333,7 @@ tf_tests_bundled:
     TMT_PLAN: ^/tmt/plans/bundled/
     # composes this job runs when the COMPOSES variable is not set in the
     # pipeline, see tf_tests
-    COMPOSES: Rhel10Next,FedoraCurrentRelease
+    COMPOSES: Rhel9Next
   rules:
     - !reference [.composes_filter, rules]
     # run only when the bundled plan set is selected, alone or together
