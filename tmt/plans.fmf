@@ -17,10 +17,9 @@ discover:
 # BUNDLE_MIRROR__ALL - mirror for all ruby gem sources used by bundler,
 #   must not be set to an empty value, the default is https://rubygems.org/
 # Number of parallel installs when building pcs: BUNDLE_JOBS - number of
-# gems bundler installs in parallel, PY_BUNDLE_JOBS - number of embedded
-# python modules pip installs in parallel. The defaults (1, keeping the
-# builds serial) are set in Makefile.am. Override by e.g. 'tmt run -e
-# BUNDLE_JOBS=4'. In CI they are set to 4 and 2, see .gitlab-ci.yml.
+# gems bundler installs in parallel. The default (1, keeping the build
+# serial) is set in Makefile.am. Override by e.g. 'tmt run -e
+# BUNDLE_JOBS=4'. In CI it is set to 4, see .gitlab-ci.yml.
 
 # https://tmt.readthedocs.io/en/stable/spec/plans.html#prepare
 prepare:
@@ -81,6 +80,17 @@ prepare:
       # packages required for tier1 pcs tests
       - booth-site
 
+  - name: Install corosync-qdevice-devel on CentOS-Stream-9 / RHEL-9.*
+    # required dependency for the rpm build on CentOS-Stream9 / RHEL-9.*
+    # provided by rhel-buildroot repository on RHEL-9.*
+    # missing in standard CentOS-Stream-9 repositories
+    # installing from 'testing-farm-tag-repository'
+    when: distro == rhel-9, centos-stream-9
+    how: shell
+    script:
+      - dnf install -y --enablerepo=testing-farm-tag-repository*
+        corosync-qdevice-devel
+
 # https://tmt.readthedocs.io/en/stable/spec/plans.html#execute
 execute:
   how: tmt
@@ -140,16 +150,12 @@ finish:
       package:
         - python3-dateutil
 
-    - name: Install python3-isodate system package
-      when: distro == fedora
-      how: install
-      package:
-        - python3-isodate
-
     - name: Install dependencies for bundled python3-pycurl and rubygem-curb
-      when: distro >= rhel-10, centos-stream-10
+      # autotools_rpmbuild also bundles pycurl and curb on fedora
+      when: distro >= rhel-10, fedora, centos-stream-10, rhel-9, centos-stream-9
       how: install
       package:
+        - libcurl
         - libcurl-devel
         - openssl-devel
 
@@ -167,25 +173,7 @@ finish:
         - rubygem-childprocess
         - rubygem-curb
         - rubygem-puma
-        - rubygem-rack
         - rubygem-sinatra
-
-    - name: Install rubygem-rackup system package
-      when: distro >= fedora-43
-      how: install
-      package:
-        - rubygem-rackup
-
-    - name: Install corosync-qdevice-devel on CentOS-Stream-9
-      # required dependency for the rpm build on CentOS-Stream9 / RHEL-9.*
-      # provided by rhel-buildroot repository on RHEL-9.*
-      # missing in standard CentOS-Stream-9 repositories
-      # installing from 'testing-farm-tag-repository'
-      when: distro == centos-stream-9
-      how: shell
-      script:
-        - dnf install -y --enablerepo=testing-farm-tag-repository
-          corosync-qdevice-devel
 
   /linters:
     summary: Run linters on pcs source code
@@ -279,15 +267,15 @@ finish:
       package:
         # pycurl, curb
         - libcurl-devel
-        # cryptography
-        - libffi-devel
         # lxml
         - libxml2-devel
         - libxslt-devel
-        # cryptography, pycurl, curb
+        # pycurl, curb
         - openssl-devel
         # isodate
         - python3-setuptools_scm
+        # not bundled in pcs-0.11, must be present in the system python
+        - python3-cryptography
 
   /linters_tier0:
     summary: Run linters and python and ruby tier0 tests
@@ -306,9 +294,9 @@ finish:
     provision+:
       # https://tmt.readthedocs.io/en/stable/spec/hardware.html
       # the plan builds the full bundle, request more than the default
-      # small guest, so that parallel building (BUNDLE_JOBS,
-      # PY_BUNDLE_JOBS, see Makefile.am) is not slowed down by a lack of
-      # processors; requests beyond the guest size are clamped by make
+      # small guest, so that parallel building (BUNDLE_JOBS, see
+      # Makefile.am) is not slowed down by a lack of processors; requests
+      # beyond the guest size are clamped by make
       hardware:
         cpu:
           processors: ">= 4"
