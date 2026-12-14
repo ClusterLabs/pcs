@@ -135,7 +135,7 @@ finish:
         - python3-pycurl
 
     - name: Install python3-dateutil system package
-      when: distro <= rhel-10, centos-stream-10, fedora
+      when: distro <= rhel-10, centos-stream-10, centos-stream-9, fedora
       how: install
       package:
         - python3-dateutil
