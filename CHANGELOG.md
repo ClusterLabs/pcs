@@ -44,8 +44,22 @@
   clone` and `pcs resource promotable`. Use the `meta` keyword instead.
 
 ### Changed
+- Dropped dependency on `python-dateutil` in favor of the Python standard
+  library `datetime` module. Ordinal date format (`YYYY-DDD`) is no longer
+  accepted in rule date expressions.
+- Commands `pcs resource update`, `pcs resource op add`, `pcs stonith update`,
+  and `pcs stonith op add` now error out when resource agent metadata cannot be
+  loaded during operations validation; use `--force` to override. Specifying an
+  operation action in the form of `name=action` is no longer allowed.
+- Resource order matters in `pcs constraint colocation delete | remove
+  source_resource target_resource` command, it no longer deletes
+  'target_resource with source_resource' constraints.
 - Dependency on libffi-devel caused by rubygem ethon was removed. There is a new
   dependency on libcurl-devel, because ethon was swapped for rubygem curb.
+- Dropped dependency on pacemaker tool `iso8601` in favor of the python
+  `isodate` library for validation of ISO 8601 duration values. Pcs now
+  accepts only standard ISO 8601 durations. Some non-standard values
+  previously tolerated by pacemaker are no longer allowed.
 - Option `--wait` no longer evaluates and reports state of resources. It just
   waits for the cluster to settle into stable state and pcs then exits with 2
   on timeout, 1 on any other error, or 0 on success. Use 'pcs status query'
@@ -62,22 +76,6 @@
 - Command `pcs stonith update-scsi-devices` no longer triggers unnecessary
   resource restarts when updating SCSI devices
 - Most pcsd requests ending with Internal Server Error with rubygem-json 3.0.0+
-
-### Changed
-- Dropped dependency on `python-dateutil` in favor of the Python standard
-  library `datetime` module. Ordinal date format (`YYYY-DDD`) is no longer
-  accepted in rule date expressions.
-- Commands `pcs resource update`, `pcs resource op add`, `pcs stonith update`,
-  and `pcs stonith op add` now error out when resource agent metadata cannot be
-  loaded during operations validation; use `--force` to override. Specifying an
-  operation action in the form of `name=action` is no longer allowed.
-- Resource order matters in `pcs constraint colocation delete | remove
-  source_resource target_resource` command, it no longer deletes
-  'target_resource with source_resource' constraints.
-- Dropped dependency on pacemaker tool `iso8601` in favor of the python
-  `isodate` library for validation of ISO 8601 duration values. Pcs now
-  accepts only standard ISO 8601 durations. Some non-standard values
-  previously tolerated by pacemaker are no longer allowed.
 
 
 ## [0.12.3.1] - 2026-09-08
