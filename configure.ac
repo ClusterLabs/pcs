@@ -507,8 +507,15 @@ if test "x$tests_only" != "xyes"; then
 		PCS_CHECK_BUILDREQ_PKG([libcurl])
 		PCS_CHECK_BUILDREQ_PKG([openssl])
 	fi
-	# pyparsing-3.3.3 compatibility fixes weren't backported to pcs-0.11
-	PCS_CHECK_PYMOD([pyparsing], [< 3.3.3], [yes])
+	AC_PIP_MODULE([pyparsing], [>= 3.0.8], [pyparsing_system=yes], [pyparsing_system=no], [pyparsing_system=yes])
+	if test "x$pyparsing_system" = "xyes" && { test "x$local_build" != "xyes" || test "x$individual_bundling" = "xyes"; }; then
+		# pyparsing-3.3.3 compatibility fixes weren't backported to pcs-0.11
+		PCS_CHECK_PYMOD([pyparsing], [< 3.3.3], [yes])
+	else
+		# pcs-0.11 is unable to bundle modules which use a build backend other
+		# than setuptools; pyparsing >= 3.0.8 uses flit_core
+		PCS_CHECK_PYMOD([pyparsing], [< 3.0.8], [yes])
+	fi
 
 	# those are kind of problematic.
 	# use them all from the BaseOS or embedded them all as necessary (--enable-local-build)
