@@ -277,6 +277,20 @@ finish:
     - name: Install dependencies for bundled modules
       how: install
       package:
+        # cryptography - bundled tests download and build python
+        # dependencies from source only ("pip download/install
+        # --no-binary :all:"), so its PEP 517 build backend (maturin)
+        # compiles Rust code. Without a Rust toolchain maturin tries to
+        # set one up via puccinialin, which fails due to a circular
+        # build dependency of that path (maturin -> puccinialin ->
+        # filelock 4.6.1 -> python-sbom-backend -> uv-build ->
+        # maturin). Temporary CI workaround for an upstream regression,
+        # revertible once the upstream issue is fixed. No
+        # BuildRequires: cargo is added to the spec: official builds
+        # use cryptography from system packages, and the bundled spec
+        # is only built in this CI, where this prepare step provides
+        # cargo.
+        - cargo
         # pycurl, curb
         - libcurl-devel
         # cryptography
