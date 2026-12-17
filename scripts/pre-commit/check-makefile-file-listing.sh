@@ -27,6 +27,9 @@ get_unlisted_files() {
       # automake distributes them automatically, so they are not expected to be
       # listed in EXTRA_DIST
       m4/*.m4) continue ;;
+      # tmt plans, tests and scripts are CI metadata fetched from git by
+      # testing-farm, they are not part of the distribution tarballs
+      tmt/*) continue ;;
     esac
     if ! echo "$mentioned_files" |
       grep --quiet --fixed-strings --line-regexp "$file" 2> /dev/null; then
