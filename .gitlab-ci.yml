@@ -11,19 +11,42 @@ workflow:
 
 variables:
   # override these by CI variables if needed
+  PLAN_SET:
+    description: Set of tmt plans to run, based on how test dependencies are
+      provided. "system" runs plans from tmt/plans/system in the tf_tests
+      jobs, "bundled" runs plans from tmt/plans/bundled in the
+      tf_tests_bundled jobs, "all" runs both sets of plans.
+    value: system
+    options:
+      - system
+      - bundled
+      - all
   ENABLE_FIPS:
     description: Enable FIPS mode in testing farm. Set to empty to disable FIPS
     value: --insert --order 0 --how feature --fips enabled
     options:
       - --insert --order 0 --how feature --fips enabled
       - ""
+  COMPOSES:
+    description: Comma-separated list of composes to run tests on, e.g.
+      "Rhel9CurrentRelease,CentOSStream9". A compose is selected
+      when its name matches the value as a case-sensitive substring, so e.g.
+      "Rhel9" selects both RHEL-9 composes. Possible composes are
+      Rhel9Next, Rhel9CurrentRelease and CentOSStream9.
+      Empty means run all composes of each test job. Pipelines which do not
+      set this variable (e.g. triggered by a push) run the default composes
+      of each test job instead, see the variables of the tf_tests and
+      tf_tests_bundled jobs. A value which matches no compose name (e.g.
+      "none") runs no test jobs; use it together with CUSTOM_TF_COMPOSE to
+      run only the custom jobs.
+    value: Rhel9Next,Rhel9CurrentRelease
   PLAN_FILTER:
     description: Predefined plan filters for testing farm. Default is empty
-      which means run all plans.
+      which means run all plans of the selected plan set (see PLAN_SET).
     value: ""
     options:
       - ""
-      - "name:.*linters"
+      - "name:.*linters.*"
       - "name:.*tier0"
       - "name:.*tier1"
       - 'name:.*linters\|.*tier0'
@@ -50,13 +73,88 @@ variables:
     description: Set to $TEST_FILTER to use a predefined test filter or specify
       a custom one.
     value: $TEST_FILTER
+  # PCS_PYPI_REGISTRY and PCS_RUBYGEMS_REGISTRY are expected to be defined in
+  # the project CI/CD variables. They are not defined here because a variable
+  # shown in the "Run pipeline" form overrides a project CI/CD variable of
+  # the same name.
+  # The registries default to empty, which means the tests run against the
+  # upstream pypi.org and rubygems.org. The other option is the internal
+  # registry, passed as a reference to the PCS_* CI/CD variables. To run the
+  # tests against any other registry, trigger the pipeline with the
+  # ci.variable git push option or via the pipelines API.
+  # The jobs variables below have no description on purpose: a variable
+  # without a description is not shown in the "Run pipeline" form. Override
+  # them for a single pipeline e.g. by
+  # 'git push -o ci.variable="TFCLI_ENV_RUBYGEMS_BUNDLE_JOBS=1"'. The value
+  # is clamped to the number of processors by make, see Makefile.am.
+  TFCLI_ENV_PYPI_REGISTRY:
+    description: URL of a python package index to be used by pip instead of
+      the default one. Default is empty, which means the default index
+      defined in the tmt plan is used (https://pypi.org/simple). The other
+      option is the internal registry defined in the PCS_PYPI_REGISTRY
+      CI/CD variable.
+    value: ""
+    options:
+      - ""
+      - $PCS_PYPI_REGISTRY
+  TFCLI_ENV_RUBYGEMS_REGISTRY:
+    description: URL of a ruby gems repository to be used by bundler instead
+      of the default one. Default is empty, which means the default
+      repository defined in the tmt plan is used (https://rubygems.org/).
+      The other option is the internal registry defined in the
+      PCS_RUBYGEMS_REGISTRY CI/CD variable.
+    value: ""
+    options:
+      - ""
+      - $PCS_RUBYGEMS_REGISTRY
+  # number of gems bundler installs in parallel when building pcs, keep low when
+  # downloading from rubygems.org directly, see BUNDLE_JOBS in Makefile.am
+  TFCLI_ENV_RUBYGEMS_BUNDLE_JOBS: "2"
   TFCLI_TMT_PREPARE: $ENABLE_FIPS
+  # Test an arbitrary one-off compose that is not in the matrices of the
+  # tf_tests and tf_tests_bundled jobs with the tf_tests_custom and
+  # tf_tests_bundled_custom jobs (defined at the end of this file). Set
+  # CUSTOM_TF_COMPOSE and CUSTOM_TMT_DISTRO to enable them, e.g.
+  #   CUSTOM_TF_COMPOSE=RHEL-9.10.0-Nightly CUSTOM_TMT_DISTRO=rhel-9.10
+  # Other values: CentOS-Stream-9 with CUSTOM_TMT_DISTRO=centos-stream-9.
+  # The jobs are skipped when CUSTOM_TF_COMPOSE is empty. A COMPOSES value
+  # which matches no compose name (e.g. COMPOSES=none) skips the tf_tests
+  # and tf_tests_bundled jobs, so that only the custom jobs run.
+  # CUSTOM_COMPOSE_NAME is used as part of rpm names and as the environment
+  # COMPOSE_NAME passed to testing-farm (letters and numbers only).
+  CUSTOM_TF_COMPOSE:
+    description: Name of the testing-farm compose to run the custom jobs on.
+      The custom jobs (tf_tests_custom and tf_tests_bundled_custom) are
+      skipped when this is empty. Example - RHEL-9.10.0-Nightly (use
+      CUSTOM_TMT_DISTRO=rhel-9.10 together with it), CentOS-Stream-9
+      (use CUSTOM_TMT_DISTRO=centos-stream-9).
+      https://api.testing-farm.io/v0.1/composes/public
+      https://api.testing-farm.io/v0.1/composes/redhat
+    value: ""
+  CUSTOM_TMT_DISTRO:
+    description: Value of the tmt context variable distro for the custom
+      compose, e.g. rhel-9.10. Required when CUSTOM_TF_COMPOSE is set.
+      https://tmt.readthedocs.io/en/stable/spec/context.html
+    value: ""
+  CUSTOM_COMPOSE_NAME:
+    description: Short name of the custom compose used as part of rpm names
+      and as the environment COMPOSE_NAME passed to testing-farm. Must
+      contain only letters and numbers. Empty means custom.
+    value: custom
+  CUSTOM_TMT_PREPARE:
+    description: Value of testing-farm --tmt-prepare for the custom jobs.
+      The default option enables FIPS mode (suitable for RHEL-like
+      composes). Select empty for composes without FIPS support.
+    value: $ENABLE_FIPS
+    options:
+      - $ENABLE_FIPS
+      - ""
   TF_REQUEST_ID_FILE: /tmp/tf_request_id-$CI_JOB_ID
   TF_EXIT_CODE_FILE: /tmp/tf_exit_code-$CI_JOB_ID
 
 
 # https://docs.gitlab.com/ci/yaml/#parallelmatrix
-# COPMOSE_NAME
+# COMPOSE_NAME
 #   * values must use only letters and numbers because they are used as part
 #     of rpm name
 #   * must be kept short because they are used in job names
@@ -71,12 +169,21 @@ variables:
 #     https://tmt.readthedocs.io/en/stable/spec/context.html
 #     https://fmf.readthedocs.io/en/latest/context.html
 #
-.parallel:
-  parallel:
-    matrix:
-      - COMPOSE_NAME:
-          - Rhel9Next
-          - Rhel9CurrentRelease
+# All composes the tf_tests and tf_tests_bundled jobs can run on. Both jobs
+# reference this list in their matrices; which composes a job runs by
+# default is decided by the job-level COMPOSES variable, see the jobs.
+# To add a compose: add it to this list, set its TF_COMPOSE and TMT_DISTRO
+# in the .composes rules, add a rule skipping it unless selected to
+# .composes_filter, list it in the description of the COMPOSES variable and
+# consider whether the default compose sets of the jobs should contain it.
+.all_compose_names: &all_compose_names
+  - Rhel9Next
+  - Rhel9CurrentRelease
+  - CentOSStream9
+
+# Set TF_COMPOSE and TMT_DISTRO for each COMPOSE_NAME used in the matrices
+# of the tf_tests and tf_tests_bundled jobs. Referenced from the jobs' rules.
+.composes:
   rules:
     - if: $COMPOSE_NAME == "Rhel9Next"
       variables:
@@ -86,6 +193,30 @@ variables:
       variables:
         TF_COMPOSE: RHEL-9.9.0-Nightly
         TMT_DISTRO: rhel-9.9
+    - if: $COMPOSE_NAME == "CentOSStream9"
+      variables:
+        TF_COMPOSE: CentOS-Stream-9
+        TMT_DISTRO: centos-stream-9
+
+# Skip matrix jobs whose compose is not selected in the COMPOSES variable,
+# set in the "Run pipeline" form or otherwise in the pipeline, see the
+# COMPOSES variable. The check for a non-empty COMPOSES makes an empty
+# value run all composes of each job. One rule per compose: matrix variables
+# are available in rules:if expressions, but a variable cannot be expanded
+# inside a regular expression (nested variables are not supported), so the
+# name of the compose of the current matrix job is compared with equality
+# instead. '$COMPOSES != null && $COMPOSES != ""' is true when a non-empty
+# set of composes is selected; '$COMPOSES' alone cannot be used for that, a
+# variable defined with an empty value is truthy, and single-character
+# regular expressions like /./ are not supported by the expression language.
+.composes_filter:
+  rules:
+    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "Rhel9Next" && $COMPOSES !~ /Rhel9Next/'
+      when: never
+    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "Rhel9CurrentRelease" && $COMPOSES !~ /Rhel9CurrentRelease/'
+      when: never
+    - if: '$COMPOSES != null && $COMPOSES != "" && $COMPOSE_NAME == "CentOSStream9" && $COMPOSES !~ /CentOSStream9/'
+      when: never
 
 .download_artifacts_from_tf: &download_artifacts_from_tf
   - UUID_REGEX="[0-9a-fA-F]{8}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{12}"
@@ -93,7 +224,17 @@ variables:
   - echo "$REQUEST_ID" > "$TF_REQUEST_ID_FILE"
   - echo "Testing Farm request id is $REQUEST_ID"
   - EXIT_CODE=0
-  - testing-farm watch --id "$REQUEST_ID" || EXIT_CODE=$?
+  # Print a message from time to time while waiting for testing farm, so
+  # that the connection between the runner and gitlab is not closed after
+  # a long time without output (e.g. by an idle timeout of a proxy between
+  # them) and it is visible in the job log that the job is still waiting.
+  - >
+    (while sleep 300; do
+      echo "Testing Farm request $REQUEST_ID still running ($(date -u +%H:%M:%SZ))";
+    done) &
+    HEARTBEAT_PID=$!;
+    trap "kill $HEARTBEAT_PID" EXIT;
+    testing-farm watch --id "$REQUEST_ID" || EXIT_CODE=$?
   - echo $EXIT_CODE > "$TF_EXIT_CODE_FILE"
   - >
     curl --insecure --location --remote-name \
@@ -113,8 +254,14 @@ variables:
     done
   - exit $EXIT_CODE
 
-tf_tests:
-  extends: .parallel
+# Shared configuration of jobs running tmt plans via testing-farm. Each job
+# runs one set of tmt plans (see PLAN_SET and TMT_PLAN): tf_tests runs plans
+# from tmt/plans/system, tf_tests_bundled runs plans from tmt/plans/bundled.
+# Plans of different sets must not run in the same job: they produce
+# artifacts (rpm packages, dist tarballs, logs) with identical file names
+# but different content, one set would overwrite the other in the job
+# artifacts.
+.tf_tests:
   image: $SHARED_RUNNER_CONTAINER_IMAGE
   script:
     - testing-farm request
@@ -124,6 +271,10 @@ tf_tests:
       --compose $TF_COMPOSE
       --context distro=$TMT_DISTRO
       --environment COMPOSE_NAME=$COMPOSE_NAME
+      ${TFCLI_ENV_PYPI_REGISTRY:+--environment PIP_INDEX_URL=$TFCLI_ENV_PYPI_REGISTRY}
+      ${TFCLI_ENV_RUBYGEMS_REGISTRY:+--environment BUNDLE_MIRROR__ALL=$TFCLI_ENV_RUBYGEMS_REGISTRY}
+      ${TFCLI_ENV_RUBYGEMS_BUNDLE_JOBS:+--environment BUNDLE_JOBS=$TFCLI_ENV_RUBYGEMS_BUNDLE_JOBS}
+      --plan "$TMT_PLAN"
       --plan-filter "$TFCLI_PLAN_FILTER"
       --test-filter "$TFCLI_TEST_FILTER"
       --tmt-prepare "$TFCLI_TMT_PREPARE"
@@ -147,3 +298,104 @@ tf_tests:
       - rpms
       - dist
       - var/log/pcsd
+
+# Run tests with dependencies installed from system packages.
+# Other pipelines download artifacts of this job by its name, keep the job
+# name (and artifact file names) unchanged.
+tf_tests:
+  extends: .tf_tests
+  parallel:
+    matrix:
+      - COMPOSE_NAME: *all_compose_names
+  variables:
+    # name (regex) of tmt plans to run, passed to testing-farm --plan
+    TMT_PLAN: ^/tmt/plans/system/
+    # composes this job runs when the COMPOSES variable is not set in the
+    # pipeline (Run pipeline form, push option, schedule); a COMPOSES
+    # variable set in the pipeline overrides this for all test jobs, see
+    # the top-level COMPOSES variable
+    COMPOSES: Rhel9Next,Rhel9CurrentRelease
+  rules:
+    - !reference [.composes_filter, rules]
+    # do not run when only the bundled plan set is selected
+    - if: $PLAN_SET == "bundled"
+      when: never
+    - !reference [.composes, rules]
+
+# Run tests with dependencies bundled from upstream sources.
+tf_tests_bundled:
+  extends: .tf_tests
+  parallel:
+    matrix:
+      - COMPOSE_NAME: *all_compose_names
+  variables:
+    # name (regex) of tmt plans to run, passed to testing-farm --plan
+    TMT_PLAN: ^/tmt/plans/bundled/
+    # composes this job runs when the COMPOSES variable is not set in the
+    # pipeline, see tf_tests
+    COMPOSES: Rhel9Next
+  rules:
+    - !reference [.composes_filter, rules]
+    # run only when the bundled plan set is selected, alone or together
+    # with the system one
+    - if: $PLAN_SET != "bundled" && $PLAN_SET != "all"
+      when: never
+    - !reference [.composes, rules]
+
+# Common part of the tf_tests_custom and tf_tests_bundled_custom jobs:
+# validate the custom compose variables and set a default COMPOSE_NAME,
+# see those jobs.
+.tf_tests_custom:
+  before_script:
+    - |
+      if [[ -z "$TMT_DISTRO" ]]; then
+        echo "CUSTOM_TMT_DISTRO must be set together with CUSTOM_TF_COMPOSE" >&2
+        exit 1
+      fi
+      if [[ -z "$COMPOSE_NAME" ]]; then
+        COMPOSE_NAME=custom
+      elif [[ ! "$COMPOSE_NAME" =~ ^[A-Za-z0-9]+$ ]]; then
+        echo "CUSTOM_COMPOSE_NAME ('$COMPOSE_NAME') must contain only letters and numbers" >&2
+        exit 1
+      fi
+
+# Run tests on an arbitrary one-off compose that is not in the matrices
+# above. The compose is specified with the CUSTOM_TF_COMPOSE,
+# CUSTOM_TMT_DISTRO, CUSTOM_COMPOSE_NAME and CUSTOM_TMT_PREPARE
+# variables (see their descriptions); the jobs are skipped when
+# CUSTOM_TF_COMPOSE is empty. Not affected by the COMPOSES variable.
+tf_tests_custom:
+  extends: [.tf_tests, .tf_tests_custom]
+  variables:
+    # name (regex) of tmt plans to run, passed to testing-farm --plan
+    TMT_PLAN: ^/tmt/plans/system/
+    COMPOSE_NAME: $CUSTOM_COMPOSE_NAME
+    TF_COMPOSE: $CUSTOM_TF_COMPOSE
+    TMT_DISTRO: $CUSTOM_TMT_DISTRO
+    TFCLI_TMT_PREPARE: $CUSTOM_TMT_PREPARE
+  rules:
+    - if: '$CUSTOM_TF_COMPOSE == null || $CUSTOM_TF_COMPOSE == ""'
+      when: never
+    # do not run when only the bundled plan set is selected
+    - if: $PLAN_SET == "bundled"
+      when: never
+    - when: always
+
+# Bundled counterpart of tf_tests_custom, see that job.
+tf_tests_bundled_custom:
+  extends: [.tf_tests, .tf_tests_custom]
+  variables:
+    # name (regex) of tmt plans to run, passed to testing-farm --plan
+    TMT_PLAN: ^/tmt/plans/bundled/
+    COMPOSE_NAME: $CUSTOM_COMPOSE_NAME
+    TF_COMPOSE: $CUSTOM_TF_COMPOSE
+    TMT_DISTRO: $CUSTOM_TMT_DISTRO
+    TFCLI_TMT_PREPARE: $CUSTOM_TMT_PREPARE
+  rules:
+    - if: '$CUSTOM_TF_COMPOSE == null || $CUSTOM_TF_COMPOSE == ""'
+      when: never
+    # run only when the bundled plan set is selected, alone or together
+    # with the system one
+    - if: $PLAN_SET != "bundled" && $PLAN_SET != "all"
+      when: never
+    - when: always
