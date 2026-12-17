@@ -45,6 +45,16 @@ SPEC			= rpm/$(PACKAGE_NAME).spec
 # line, e.g. make rpm/pcs.spec SPEC_CONFIGURE_BUNDLE_OPTIONS="--enable-local-build"
 SPEC_CONFIGURE_BUNDLE_OPTIONS ?= --enable-local-build --enable-individual-bundling --enable-use-local-cache-only
 
+# Number of gems bundler installs in parallel. Overridable on the make
+# command line or by the BUNDLE_JOBS environment variable. The value is
+# sanitized and clamped to the number of processors when written into the
+# bundler config: values below 1 and invalid values are treated as 1 and
+# running more gem installs in parallel than there are processors slows
+# the build down. Keep the default low: parallel gem downloads from many
+# CI machines at once can overload rubygems.org (see commit 4c6348be7).
+# Higher values are fine when gems are downloaded from a mirror.
+BUNDLE_JOBS ?= 1
+
 TARFILES		= $(PACKAGE_NAME)-$(VERSION).tar.bz2 \
 			  $(PACKAGE_NAME)-$(VERSION).tar.gz \
 			  $(PACKAGE_NAME)-$(VERSION).tar.xz
@@ -65,6 +75,16 @@ pipinstallopts = --force-reinstall --no-warn-script-location
 #   presence is checked by configure.
 pipinstallopts_no_isolation = --no-build-isolation
 
+# Number of embedded python modules pip installs in parallel. Overridable on
+# the make command line or by the PY_BUNDLE_JOBS environment variable. Values
+# below 1 and invalid values are treated as 1. The value is clamped to the
+# number of processors when used: running more builds in parallel than there
+# are processors slows the build down (measured on a 2-processor CI guest,
+# 4 concurrent builds ran the build ~40% slower than 2). Keep the default
+# serial: building embedded modules (cryptography, lxml, pycurl) is memory
+# hungry, several of them built at once may not fit into small machines.
+PY_BUNDLE_JOBS ?= 1
+
 # dependency management
 
 # 1 - sources directory - with python package sources
@@ -73,12 +93,53 @@ pipinstallopts_no_isolation = --no-build-isolation
 # 3 - options for pip install
 # switched to pip installation since setup.py installation is deprecated
 # --no-binary - disallows downloading wheels
+# --no-deps - dependencies of the modules are not installed; all of them
+#   (including dependencies of bundled dependencies, e.g. cffi and pycparser
+#   for cryptography) are listed in rpm/requirements.txt and installed one by
+#   one. This makes the bundle contents exactly the declared list of modules
+#   and keeps the local build consistent with the rpm build: without
+#   --no-deps, pip could resolve a dependency at install time to a different
+#   version from the index than the sdist downloaded for the rpm. It also
+#   makes it possible to install the modules in parallel (see
+#   build_python_bundles) without concurrent pip processes writing the same
+#   files.
 # || exit 1 - avoids masking failures in bash for loops
 define build_python_bundle
 	cd $(1) && \
 	PYTHONPATH=$(2)/packages/ \
 	LC_ALL=C.utf8 \
-	${PIP} ${pipopts} install $(3) --no-binary :all: --target $(2)/packages . || exit 1
+	${PIP} ${pipopts} install $(3) --no-deps --no-binary :all: --target $(2)/packages . || exit 1
+endef
+
+# 1 - sources directory - with python package sources
+# 2 - destination directory - python packages will be installed into the
+#     `packages` subdirectory of this destination directory
+# 3 - options for pip install
+# Install the python packages from the sources directory in parallel, at most
+# PY_BUNDLE_JOBS (clamped to the number of processors, see the PY_BUNDLE_JOBS
+# variable) at a time. Requires the packages to be installed with
+# --no-deps, see build_python_bundle. Fails when any package fails to install.
+define build_python_bundles
+	max_jobs="$(PY_BUNDLE_JOBS)"; \
+	[ $$max_jobs -ge 1 ] 2>/dev/null || max_jobs=1; \
+	cpus=$$(nproc 2>/dev/null || echo 1); \
+	[ $$max_jobs -le $$cpus ] || max_jobs=$$cpus; \
+	pids=""; \
+	for i in $(1)/*; do \
+		while [ $$(echo $$pids | wc -w) -ge $$max_jobs ]; do \
+			job=$${pids%% *}; \
+			pids="$${pids#$$job}"; \
+			pids="$${pids# }"; \
+			wait $$job || exit 1; \
+		done; \
+		$(call build_python_bundle,$$i,$(2),$(3)) & \
+		pids="$$pids$${pids:+ }$$!"; \
+	done; \
+	failed=0; \
+	for job in $$pids; do \
+		wait $$job || failed=1; \
+	done; \
+	test $$failed -eq 0
 endef
 
 PYAGENTX_URI="https://github.com/ondrejmular/pyagentx/archive/v${PYAGENTX_VERSION}.tar.gz"
@@ -119,16 +180,11 @@ stamps/install_python_embedded_mods_local: stamps/untar_python_src
 if LOCAL_BUILD
 if ENABLE_DOWNLOAD
 # lets pip download and install build dependencies of embedded python modules
-	for i in ${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src/*; do \
-		$(call build_python_bundle,$$i,/${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL),${pipinstallopts}); \
-	done;
+	$(call build_python_bundles,${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src,/${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL),${pipinstallopts})
 else
 # the local bundle is needed e.g. to run tests from the build tree
 # build dependencies are not downloaded, they must be present in the environment
-	for i in ${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src/*; do \
-		$(call build_python_bundle,$$i,/${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL),\
-			${pipinstallopts} ${pipinstallopts_no_isolation}); \
-	done;
+	$(call build_python_bundles,${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src,/${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL),${pipinstallopts} ${pipinstallopts_no_isolation})
 endif
 endif
 	touch $@
@@ -137,17 +193,11 @@ install_python_embedded_mods:
 if LOCAL_BUILD
 if ENABLE_DOWNLOAD
 # lets pip download and install build dependencies of embedded python modules
-	for i in ${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src/*; do \
-		$(call build_python_bundle,$$i,$(or ${DESTDIR}, /)/$(PCS_BUNDLED_DIR),\
-			${pipinstallopts}); \
-	done;
+	$(call build_python_bundles,${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src,$(or ${DESTDIR}, /)/$(PCS_BUNDLED_DIR),${pipinstallopts})
 else
 # ${pipinstallopts_no_isolation} - prevents pip from downloading and installing
 #   build dependencies of embedded python modules.
-	for i in ${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src/*; do \
-		$(call build_python_bundle,$$i,$(or ${DESTDIR}, /)/$(PCS_BUNDLED_DIR),\
-			${pipinstallopts} ${pipinstallopts_no_isolation}); \
-	done;
+	$(call build_python_bundles,${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/src,$(or ${DESTDIR}, /)/$(PCS_BUNDLED_DIR),${pipinstallopts} ${pipinstallopts_no_isolation})
 endif
 endif
 
@@ -177,7 +227,11 @@ else
 endif
 	echo 'BUNDLE_TIMEOUT: 30' >> .bundle/config
 	echo 'BUNDLE_RETRY: 30' >> .bundle/config
-	echo 'BUNDLE_JOBS: 1' >> .bundle/config
+	cpus=$$(nproc 2>/dev/null || echo 1); \
+	jobs="$(BUNDLE_JOBS)"; \
+	[ $$jobs -ge 1 ] 2>/dev/null || jobs=1; \
+	[ $$jobs -le $$cpus ] || jobs=$$cpus; \
+	echo "BUNDLE_JOBS: \"$$jobs\"" >> .bundle/config
 	echo 'BUNDLE_FORCE_RUBY_PLATFORM: "true"' >> .bundle/config
 if INDIVIDUAL_BUNDLING
 # Individual bundling reuses system gems and bundles only the missing ones,
@@ -236,6 +290,13 @@ endif
 
 stamps/download_rpm_ruby_deps: stamps/install_ruby_deps_local
 if ENABLE_DOWNLOAD
+if LOCAL_BUILD
+# Do not produce sources for rpm packages unless all gems resolved by
+# bundler from the system are pinned by PCS_CHECK_GEM: an unpinned gem
+# gets no rpm Source and no rpm Requires, so if a gem bundled in the rpm
+# depends on it, the rpm is broken at runtime. See bundled_ruby_deps_check.
+	$(MAKE) bundled_ruby_deps_check
+endif
 	cp ${PCSD_BUNDLED_CACHE_DIR}/*.gem rpm/ || true
 endif
 	touch $@
@@ -388,35 +449,50 @@ if DEV_TESTS
 	$(DIFF) typos_known typos_new
 endif
 
-# Report python modules installed in the bundle (e.g. runtime dependencies
-# pulled in by pip) which are not declared in rpm/requirements.txt and thus get
-# no rpm Source and bundled() Provides. Declare them with PCS_CHECK_PYMOD in
-# configure.ac. Exits with non-zero status if any is found, it is up to the
-# caller to treat that as an error or a warning. Not run by the build itself.
-# Override BUNDLED_PYTHON_PACKAGES_DIR to check an installed bundle, e.g.
-# make bundled_python_deps_check \
-#   BUNDLED_PYTHON_PACKAGES_DIR=$DESTDIR/usr/lib64/pcs/pcs_bundled/packages
-BUNDLED_PYTHON_PACKAGES_DIR ?= ${abs_top_builddir}/$(PCS_BUNDLED_DIR_LOCAL)/packages
-# normalize python package names the way pip does (PEP 503)
-NORMALIZE_PYNAME = tr 'A-Z' 'a-z' | sed -E -e 's/[-_.]+/-/g'
-.PHONY: bundled_python_deps_check
-bundled_python_deps_check:
-	@if ! test -d "$(BUNDLED_PYTHON_PACKAGES_DIR)"; then \
-		echo "Bundled python packages directory $(BUNDLED_PYTHON_PACKAGES_DIR) not found"; \
+# Report ruby gems which bundler resolved from the system (they are in
+# Gemfile.lock but not bundled) and which are not declared in the gem
+# requirements files (rpm/gem_requirements*.txt), i.e. gems not pinned to
+# their system versions by PCS_CHECK_GEM in configure.ac. Distro rubygem
+# packages require their own gem dependencies, so the rpm dependencies are
+# satisfied transitively and the rpm is not broken. However, an unpinned gem
+# is resolved by bundler to the newest available version: once a newer
+# version is released, bundler downloads and bundles it instead of reusing
+# the system gem (see the "Indirect PCSD dependencies" note in configure.ac,
+# which requires new transitive dependencies to be listed). Meanwhile the
+# spec generation would claim a wrong Provides: bundled(rubygem-...) for the
+# gem although it is not bundled. Declare the gem with PCS_CHECK_GEM in
+# configure.ac to pin it. Exits with non-zero status if any is found. Run
+# automatically when producing sources for rpm packages, see
+# stamps/download_rpm_ruby_deps; can also be run manually.
+# Override BUNDLED_RUBY_GEMS_DIR to check an installed bundle, e.g.
+# make bundled_ruby_deps_check \
+#   BUNDLED_RUBY_GEMS_DIR=$DESTDIR/usr/lib64/pcsd/vendor/bundle
+BUNDLED_RUBY_GEMS_DIR ?= ${abs_top_builddir}/$(PCSD_BUNDLED_DIR_ROOT_LOCAL)
+.PHONY: bundled_ruby_deps_check
+bundled_ruby_deps_check:
+	@if ! test -f Gemfile.lock; then \
+		echo "Gemfile.lock not found, the build has not resolved ruby gems yet"; \
 		exit 1; \
 	fi; \
-	declared="`{ sed -E -e 's/[<>=!~;[ ].*//' ${abs_top_builddir}/rpm/requirements.txt 2>/dev/null; echo pyagentx; } \
-		| $(NORMALIZE_PYNAME) | $(SORT) -u`"; \
-	undeclared="`ls "$(BUNDLED_PYTHON_PACKAGES_DIR)" \
-		| sed -n -E -e 's/^(.*)-[^-]+\.dist-info$$/\1/p' \
-		| $(NORMALIZE_PYNAME) | $(SORT) -u \
-		| $(AWK) -v d="$$declared" 'BEGIN { n = split(d, a, "\n"); for (i = 1; i <= n; i++) known[a[i]] = 1 } !($$0 in known)'`"; \
+	if ! test -d "$(BUNDLED_RUBY_GEMS_DIR)/specifications"; then \
+		echo "Bundled ruby gems directory $(BUNDLED_RUBY_GEMS_DIR)/specifications not found"; \
+		exit 1; \
+	fi; \
+	known="`{ \
+		cat ${abs_top_builddir}/rpm/gem_requirements.txt \
+			${abs_top_builddir}/rpm/gem_requirements_default.txt 2>/dev/null; \
+		for i in "$(BUNDLED_RUBY_GEMS_DIR)"/specifications/*.gemspec; do \
+			test -e "$$i" || continue; \
+			basename "$$i" .gemspec | sed -e 's/\(.*\)-\(.*\)/\1/'; \
+		done; \
+	} | $(SORT) -u | tr '\n' ' '`"; \
+	undeclared="`$(AWK) -v known="$$known" 'BEGIN { n = split(known, a, " "); for (i = 1; i <= n; i++) known_gems[a[i]] = 1 } /^GEM$$/ { in_gem = 1; next } /^[A-Za-z]/ { in_gem = 0 } in_gem && /^  specs:/ { in_specs = 1; next } in_gem && in_specs && /^    [^ ]/ { line = $$0; sub(/^    /, "", line); name = line; sub(/ .*/, "", name); if (!(name in known_gems)) print name }' Gemfile.lock | $(SORT) -u`"; \
 	if test -n "$$undeclared"; then \
-		echo "Python modules bundled but not declared in rpm/requirements.txt (add them with PCS_CHECK_PYMOD):"; \
+		echo "Ruby gems used from the system but not pinned in configure.ac (add them with PCS_CHECK_GEM):"; \
 		echo "$$undeclared" | sed -e 's/^/  /'; \
 		exit 1; \
 	fi; \
-	echo "All bundled python modules are declared"
+	echo "All ruby gems used from the system are pinned"
 
 .PHONY: typos_known
 typos_known:
